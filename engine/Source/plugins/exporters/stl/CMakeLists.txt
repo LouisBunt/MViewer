@@ -2,7 +2,7 @@
 # wow, no third-party SDK). PrintMesh.cpp is the Qt-free geometry half and is also compiled
 # standalone by the Qt front-end's tests/ (stltest), so keep it free of core/wow includes.
 
-include(${CMAKE_SOURCE_DIR}/cmake/common.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
 message(STATUS "Building STL exporter")
 

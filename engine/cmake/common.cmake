@@ -3,7 +3,7 @@
 ###################
 
 # define policies to avoid warnings
-include(${CMAKE_SOURCE_DIR}/cmake/policies.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/policies.cmake)
 
 #############################
 #  platform specific part   #

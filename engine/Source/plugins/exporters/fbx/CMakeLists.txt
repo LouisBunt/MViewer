@@ -1,5 +1,5 @@
 # fbx exporter lib
-include(${CMAKE_SOURCE_DIR}/cmake/common.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
 # On Linux the SDK is optional: cmake/linux.cmake looks for it and says so when it is missing.
 if(NOT WIN32 AND NOT WMV_FBX_FOUND)

@@ -39,7 +39,9 @@ set(CMAKE_INCLUDE_CURRENT_DIR ON)
 # Instruct CMake to run moc automatically when needed.
 set(CMAKE_AUTOMOC ON)
 
-include(${CMAKE_SOURCE_DIR}/cmake/common.cmake)
+# MViewerEngine_SOURCE_DIR, from project() above, is this folder -- also when the engine is a
+# subdirectory of the application's build (Linux), where CMAKE_SOURCE_DIR is the repository.
+include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
 # group cmake auto targets in a dedicated folder for Visual Studio
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
