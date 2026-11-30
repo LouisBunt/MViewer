@@ -31,6 +31,7 @@ void ElidedLabel::setFullText(const QString& text)
 {
   full_ = text;
   refresh();
+  update();   // refresh() repaints only when the elision changes; the text itself did
 }
 
 void ElidedLabel::setElideMode(Qt::TextElideMode m)
