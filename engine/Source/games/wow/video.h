@@ -60,6 +60,11 @@ public:
   HDC hDC;
   HWND hWnd;
   HGLRC hRC;
+#else
+  // Outside Windows the context belongs to the host program, which creates it with whatever
+  // the platform offers and says here how SetCurrent() and SwapBuffers() reach it.
+  void (*makeCurrentHook)();
+  void (*swapBuffersHook)();
 #endif
 
   bool init; 

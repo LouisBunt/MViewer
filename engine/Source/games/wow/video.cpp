@@ -54,6 +54,9 @@ VideoSettings::VideoSettings()
   hWnd = NULL;
   hRC = NULL;
   hDC = NULL;
+#else
+  makeCurrentHook = NULL;
+  swapBuffersHook = NULL;
 #endif
 
   pixelFormat = 0;
@@ -94,6 +97,12 @@ bool VideoSettings::Init()
 
   glewExperimental = GL_TRUE;
   int glewErr = glewInit();
+#ifndef _WIN32
+  // A GLEW built for GLX reports this under an EGL context (Wayland) -- after it has loaded
+  // every GL entry point. Only its table of GLX extensions stays empty, and nothing reads it.
+  if (glewErr == GLEW_ERROR_NO_GLX_DISPLAY)
+    glewErr = GLEW_OK;
+#endif
 
   if (glewErr != GLEW_OK)
   {
@@ -685,6 +694,9 @@ void VideoSettings::SwapBuffers()
 {
 #ifdef _WINDOWS
   ::SwapBuffers(hDC);
+#else
+  if (swapBuffersHook)
+    swapBuffersHook();
 #endif
 }
 
@@ -699,5 +711,9 @@ void VideoSettings::SetCurrent()
   {
     render = true;
   }
+#else
+  if (makeCurrentHook)
+    makeCurrentHook();
+  render = (makeCurrentHook != NULL);
 #endif
 }
