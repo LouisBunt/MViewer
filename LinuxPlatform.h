@@ -20,9 +20,12 @@
 //
 // Display. The viewport is a native child window with an OpenGL context of its own, and GLEW
 // as distributions build it talks GLX. So the program runs on X11 -- under a Wayland session
-// through XWayland -- unless MVIEWER_ALLOW_WAYLAND is set.
+// through XWayland. On Wayland itself the 3D view stays black (the frames of the viewport's own
+// context do not reach the screen); MVIEWER_ALLOW_WAYLAND starts the program there all the same,
+// for trying it out.
 
 #include <QString>
+#include <QStringList>
 
 class QWidget;
 
@@ -31,8 +34,13 @@ namespace linuxplatform {
 // First thing in main(), before QApplication and before anything is written: picks the X11
 // platform plugin, switches Qt's own high-DPI scaling off (the program scales itself, see
 // Theme.h), sets the OpenGL format every window is created with, makes relative paths on the
-// command line absolute and enters the per-user folder.
+// command line absolute and enters the per-user folder. Ends the program, saying why, when
+// there is no display to open a window on or the per-user folder cannot be written to.
 void prepare(int argc, char** argv);
+
+// Once QApplication exists: false when the program landed on Wayland, where the 3D view does
+// not work; the user has been told. Scripted runs and MVIEWER_ALLOW_WAYLAND go on.
+bool sessionSupported(bool scripted);
 
 // Once QApplication exists: links the program folder's bundled data into the per-user folder.
 void linkProgramData();

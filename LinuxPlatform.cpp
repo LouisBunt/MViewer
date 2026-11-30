@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -65,6 +66,36 @@ void absolutizeArguments(int argc, char** argv)
       }
     }
   }
+}
+
+// --- a start that cannot go on -----------------------------------------------------------------
+
+// The options that make a run a scripted one, as main() reads them: such a run must never stop
+// on a dialog.
+bool scriptedRun(int argc, char** argv)
+{
+  for (int i = 1; i < argc; ++i)
+    for (const char* option : { "--shot", "--export", "--install-blender-addon",
+                                "--install-mvlink-addon" })
+      if (std::strcmp(argv[i], option) == 0)
+        return true;
+  return false;
+}
+
+// Ends the program before it has written anything. Started from the desktop's menu nobody sees
+// stderr, so the reason is shown in a message box as well -- when there is a display to show it
+// on and the run is not a scripted one.
+[[noreturn]] void refuseToStart(int argc, char** argv, bool display, const QString& what,
+                                const QString& detail)
+{
+  std::fprintf(stderr, "MViewer: %s\n%s\n", qPrintable(what), qPrintable(detail));
+  if (display && !scriptedRun(argc, argv)) {
+    QApplication app(argc, argv);
+    QMessageBox box(QMessageBox::Critical, QStringLiteral("MViewer"), what, QMessageBox::Ok);
+    box.setInformativeText(detail);
+    box.exec();
+  }
+  std::exit(1);
 }
 
 // --- the per-user folder ----------------------------------------------------------------------
@@ -142,12 +173,30 @@ void prepare(int argc, char** argv)
   // would stop being found.
   setlocale(LC_ALL, "");
 
+  const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
+
+  // No desktop session at all: Qt would abort with a core dump and a text about platform
+  // plugins. Not asked when a platform was named, which may be one that needs no display.
+  bool platformArgument = false;
+  for (int i = 1; i < argc; ++i)
+    platformArgument = platformArgument || std::strcmp(argv[i], "-platform") == 0;
+  if (platform.isEmpty() && !platformArgument && qEnvironmentVariableIsEmpty("DISPLAY")
+      && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+    refuseToStart(argc, argv, false,
+                  QStringLiteral("there is no display to open a window on."),
+                  QStringLiteral("Neither DISPLAY nor WAYLAND_DISPLAY is set. Start MViewer from "
+                                 "a desktop session;\nfor a run without a screen use xvfb-run "
+                                 "(e.g. xvfb-run -a MViewer <id> --online eu --shot bild.png)."));
+
   // X11, see the header. Only chosen when there is an X server to talk to; an explicit
   // platform that is not Wayland (offscreen, vnc, ...) is left alone.
-  const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
   if (!qEnvironmentVariableIsSet("MVIEWER_ALLOW_WAYLAND") && !qEnvironmentVariableIsEmpty("DISPLAY")
       && (platform.isEmpty() || platform.contains("wayland")))
     qputenv("QT_QPA_PLATFORM", "xcb");
+  // A Wayland session without an X server. Left to itself Qt may still try X11 and abort; on
+  // Wayland the program at least comes far enough to say what it needs (sessionSupported).
+  else if (platform.isEmpty() && !platformArgument && qEnvironmentVariableIsEmpty("DISPLAY"))
+    qputenv("QT_QPA_PLATFORM", "wayland");
 
   // The program scales its own measures from the screen's logical DPI (--ui-scale pins it) and
   // reads the viewport back in widget pixels. A device pixel ratio other than 1 -- which desktop
@@ -177,9 +226,47 @@ void prepare(int argc, char** argv)
   // restart from the menu starts in the data folder, so hand the absolute path on.
   if (qEnvironmentVariableIsSet("MVIEWER_DATA_HOME"))
     qputenv("MVIEWER_DATA_HOME", QFile::encodeName(dir));
-  if (!QDir().mkpath(dir) || !QDir::setCurrent(dir))
-    std::fprintf(stderr, "MViewer: cannot use %s as the data folder; staying in %s\n",
-                 qPrintable(dir), qPrintable(g_launchDir));
+  // Going on in the folder the program was started from would put the database cache, the
+  // settings and the log there -- from the desktop's menu that is the home folder.
+  if (!QDir().mkpath(dir) || !QDir::setCurrent(dir) || !QFileInfo(dir).isWritable())
+    refuseToStart(argc, argv, true,
+                  QString::fromUtf8("In den Datenordner kann nicht geschrieben werden."),
+                  QString::fromUtf8("%1\n\nMViewer legt dort seinen Datenbank-Cache (rund "
+                                    "100 MB), die Einstellungen und das Protokoll ab. Der Ordner "
+                                    "ist normalerweise »~/.local/share/MViewer«; die "
+                                    "Umgebungsvariable MVIEWER_DATA_HOME legt einen anderen fest.")
+                    .arg(dir));
+}
+
+bool sessionSupported(bool scripted)
+{
+  if (!QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+    return true;
+
+  // Reached without an X server (DISPLAY is empty) or with MVIEWER_ALLOW_WAYLAND. Qt's widgets
+  // work there, the viewport's own context does not get its frames onto the screen: the 3D
+  // view stays black. A picture read back for --shot is right, so scripted runs go on.
+  const bool allowed = qEnvironmentVariableIsSet("MVIEWER_ALLOW_WAYLAND");
+  std::fprintf(stderr,
+               "MViewer: running on Wayland without X11. The 3D view is known to stay black "
+               "there;\nthe program needs XWayland (%s).\n",
+               allowed ? "MVIEWER_ALLOW_WAYLAND is set, going on -- experimental"
+                       : scripted ? "scripted run, going on" : "not starting");
+  if (allowed || scripted)
+    return true;
+
+  QMessageBox box(QMessageBox::Critical, QStringLiteral("MViewer"),
+                  QString::fromUtf8("MViewer braucht X11 – unter Wayland also XWayland."),
+                  QMessageBox::Ok);
+  box.setInformativeText(
+    QString::fromUtf8("Diese Sitzung läuft unter Wayland, und ein X-Server ist nicht erreichbar "
+                      "(DISPLAY ist leer). Ohne ihn bliebe die 3D-Ansicht schwarz.\n\n"
+                      "KDE Plasma und GNOME starten XWayland von selbst, wenn es installiert ist "
+                      "(Paket xorg-xwayland bzw. xwayland)."));
+  box.setDetailedText(
+    QString::fromUtf8("Zum Ausprobieren trotzdem starten: MVIEWER_ALLOW_WAYLAND=1 mviewer"));
+  box.exec();
+  return false;
 }
 
 void linkProgramData()

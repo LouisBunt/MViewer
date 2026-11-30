@@ -522,6 +522,10 @@ int main(int argc, char** argv)
       break;
     }
   }
+#ifdef Q_OS_LINUX
+  if (!linuxplatform::sessionSupported(g_scripted))
+    return 1;
+#endif
 
   // --ui-scale <faktor> pins the interface scale. Without it the scale comes from the screen's
   // logical DPI. Qt's own AA_EnableHighDpiScaling is deliberately NOT used: on 5.13 it rounds
