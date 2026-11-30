@@ -1,11 +1,9 @@
 #include "LinuxPlatform.h"
 
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-// GLEW's header has to come before any other that declares OpenGL, and Qt's do.
-#include "video.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -129,24 +127,18 @@ void linkTree(const QString& source, const QString& target)
 QOpenGLContext* g_context = nullptr;
 QPointer<QWindow> g_surface;
 
-void makeContextCurrent()
-{
-  if (g_context && g_surface)
-    g_context->makeCurrent(g_surface);
-}
-
-void swapContextBuffers()
-{
-  if (g_context && g_surface)
-    g_context->swapBuffers(g_surface);
-}
-
 }  // namespace
 
 namespace linuxplatform {
 
 void prepare(int argc, char** argv)
 {
+  // QCoreApplication does this in its constructor. Everything below, and the first trace line
+  // in main(), turns file names into bytes before one exists -- in the "C" locale Qt would
+  // settle on an ASCII codec for the rest of the run, and a home folder with an umlaut in it
+  // would stop being found.
+  setlocale(LC_ALL, "");
+
   // X11, see the header. Only chosen when there is an X server to talk to; an explicit
   // platform that is not Wayland (offscreen, vnc, ...) is left alone.
   const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
@@ -201,6 +193,14 @@ void linkProgramData()
     else if (QFileInfo(user + "/" + file).isSymLink() && !QFileInfo::exists(user + "/" + file))
       QFile::remove(user + "/" + file);       // a link to a bundled file that is gone
   }
+
+  // Nothing in the program says so otherwise: it starts, and the file tree is empty.
+  if (!QFileInfo::exists(user + "/listfile.csv"))
+    std::fprintf(stderr,
+                 "MViewer: no listfile.csv, so the file tree will be empty. It is neither in the "
+                 "program folder (%s)\nnor in the data folder (%s). The community listfile is at\n"
+                 "https://github.com/wowdev/wow-listfile/releases/latest/download/community-listfile.csv\n",
+                 qPrintable(program), qPrintable(user));
 }
 
 QString launchDir()
@@ -236,9 +236,19 @@ bool createGLContext(QWidget* host, QString* error)
   if (!g_context->makeCurrent(window))
     return fail(QStringLiteral("the OpenGL context could not be made current on the viewport"));
 
-  video.makeCurrentHook = &makeContextCurrent;
-  video.swapBuffersHook = &swapContextBuffers;
   return true;
+}
+
+void makeGLContextCurrent()
+{
+  if (g_context && g_surface)
+    g_context->makeCurrent(g_surface);
+}
+
+void swapGLBuffers()
+{
+  if (g_context && g_surface)
+    g_context->swapBuffers(g_surface);
 }
 
 }  // namespace linuxplatform

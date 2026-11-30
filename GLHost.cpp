@@ -104,9 +104,12 @@ bool GLHost::initVideo()
   video.hDC = dc;
   video.hRC = rc;
 #else
-  // The same through Qt, which creates a GLX context on this widget's X window.
+  // The same through Qt, which creates a GLX context on this widget's X window. The engine
+  // reaches it through the two functions it is given here.
   if (!linuxplatform::createGLContext(this, &error_))
     return false;
+  video.makeCurrentHook = &linuxplatform::makeGLContextCurrent;
+  video.swapBuffersHook = &linuxplatform::swapGLBuffers;
 #endif
   video.desktopBPP = 32;
 

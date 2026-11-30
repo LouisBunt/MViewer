@@ -40,10 +40,15 @@ void linkProgramData();
 // The folder the program was started from, before prepare() left it.
 QString launchDir();
 
-// Creates the OpenGL context for `host` (a native widget that is already shown), makes it
-// current and tells the engine's VideoSettings how to make it current and how to present a
-// frame. On failure returns false and says why in `error`.
+// Creates the OpenGL context for `host` (a native widget that is already shown) and makes it
+// current. On failure returns false and says why in `error`.
 bool createGLContext(QWidget* host, QString* error);
+
+// What the engine's VideoSettings calls for SetCurrent() and SwapBuffers(); GLHost registers
+// them. Kept out of this header's includes: Qt's OpenGL headers and GLEW's do not mix in one
+// source file, so LinuxPlatform.cpp never sees the engine's video.h.
+void makeGLContextCurrent();
+void swapGLBuffers();
 
 }  // namespace linuxplatform
 

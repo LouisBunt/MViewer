@@ -7,7 +7,7 @@
 #     games/wow/<version>/     data definitions (database.xml and its tables)
 #     dbd/                     table layouts
 #     extraEncryptionKeys.csv
-#     listfile.csv             only when it was fetched, see below
+#     listfile.csv             fetched by the build, see below
 #     blender_addon/  addon/   what the two "install add-on" buttons copy from
 #
 # installer/stage.ps1 builds the same folder for the Windows setup. What the program writes
@@ -42,33 +42,52 @@ file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/addon/MVLink"
      "${WMV_RUNTIME_DIR}/addon/MVLink" SYMBOLIC)
 
 # The community listfile maps file names to the ids the game data is stored under; without it
-# the file tree is empty. About 150 MB, not in the repository. Either
-#   cmake --build build --target listfile
-# fetches the current one into the build tree's program folder (and an install then carries
-# it), or it is put into the per-user folder by hand: ~/.local/share/MViewer/listfile.csv.
-# A copy at engine/bin_support/wow/listfile.csv, where the Windows packaging keeps it, is
-# picked up as well.
+# the file tree is empty. About 150 MB, not in the repository. The build fetches it once into
+# the build tree's program folder, and an install carries it from there.
+#   -DWMV_FETCH_LISTFILE=OFF          no download during the build (packaging, no network);
+#                                     a failed download only warns, the build goes on
+#   cmake --build build --target listfile   fetches the current one again
+# Without a bundled one the program also takes ~/.local/share/MViewer/listfile.csv, and a copy
+# at engine/bin_support/wow/listfile.csv, where the Windows packaging keeps it, is linked in.
+option(WMV_FETCH_LISTFILE "Download listfile.csv (about 150 MB) during the build when it is missing" ON)
 set(WMV_LISTFILE_URL
     "https://github.com/wowdev/wow-listfile/releases/latest/download/community-listfile.csv"
-    CACHE STRING "Where the listfile target downloads listfile.csv from")
-if(EXISTS "${_wmv_support}/wow/listfile.csv" AND NOT EXISTS "${WMV_RUNTIME_DIR}/listfile.csv")
-  file(CREATE_LINK "${_wmv_support}/wow/listfile.csv" "${WMV_RUNTIME_DIR}/listfile.csv" SYMBOLIC)
+    CACHE STRING "Where listfile.csv is downloaded from")
+set(_wmv_listfile "${WMV_RUNTIME_DIR}/listfile.csv")
+if(EXISTS "${_wmv_support}/wow/listfile.csv" AND NOT EXISTS "${_wmv_listfile}")
+  file(CREATE_LINK "${_wmv_support}/wow/listfile.csv" "${_wmv_listfile}" SYMBOLIC)
 endif()
+# -DREQUIRED=1: a failed download is an error. Written to a temporary name first, so an
+# interrupted download never passes for the file.
 file(WRITE "${CMAKE_BINARY_DIR}/fetch-listfile.cmake" "
-file(DOWNLOAD \"${WMV_LISTFILE_URL}\" \"${WMV_RUNTIME_DIR}/listfile.csv.part\"
-     STATUS status SHOW_PROGRESS TLS_VERIFY ON)
+message(STATUS \"Fetching listfile.csv (about 150 MB) from ${WMV_LISTFILE_URL}\")
+file(DOWNLOAD \"${WMV_LISTFILE_URL}\" \"${_wmv_listfile}.part\" STATUS status TLS_VERIFY ON)
 list(GET status 0 code)
-if(NOT code EQUAL 0)
-  file(REMOVE \"${WMV_RUNTIME_DIR}/listfile.csv.part\")
-  message(FATAL_ERROR \"listfile download failed: \${status}\")
+file(SIZE \"${_wmv_listfile}.part\" size)
+if(NOT code EQUAL 0 OR size LESS 1000000)
+  file(REMOVE \"${_wmv_listfile}.part\")
+  if(REQUIRED)
+    message(FATAL_ERROR \"listfile download failed: \${status}\")
+  endif()
+  message(WARNING \"listfile.csv could not be downloaded (\${status}). The program starts \"
+                  \"without it, but its file tree stays empty.\")
+  return()
 endif()
-file(REMOVE \"${WMV_RUNTIME_DIR}/listfile.csv\")
-file(RENAME \"${WMV_RUNTIME_DIR}/listfile.csv.part\" \"${WMV_RUNTIME_DIR}/listfile.csv\")
+file(REMOVE \"${_wmv_listfile}\")
+file(RENAME \"${_wmv_listfile}.part\" \"${_wmv_listfile}\")
 ")
 add_custom_target(listfile
-  COMMAND ${CMAKE_COMMAND} -P "${CMAKE_BINARY_DIR}/fetch-listfile.cmake"
-  COMMENT "Fetching listfile.csv (about 150 MB)"
+  COMMAND ${CMAKE_COMMAND} -DREQUIRED=1 -P "${CMAKE_BINARY_DIR}/fetch-listfile.cmake"
   VERBATIM)
+if(WMV_FETCH_LISTFILE)
+  add_custom_command(OUTPUT "${_wmv_listfile}"
+    COMMAND ${CMAKE_COMMAND} -DREQUIRED=0 -P "${CMAKE_BINARY_DIR}/fetch-listfile.cmake"
+    VERBATIM)
+  add_custom_target(listfile-if-missing ALL DEPENDS "${_wmv_listfile}")
+elseif(NOT EXISTS "${_wmv_listfile}")
+  message(STATUS "listfile.csv is not fetched (WMV_FETCH_LISTFILE is OFF): "
+                 "the file tree stays empty until one is provided")
+endif()
 
 # --- install ----------------------------------------------------------------------------------
 # One program folder, <prefix>/${WMV_INSTALL_DIR}, with the layout above, and the things a
@@ -81,7 +100,7 @@ foreach(_v ${_wmv_data_versions})
 endforeach()
 install(DIRECTORY "${_wmv_support}/dbd" DESTINATION "${WMV_INSTALL_DIR}")
 install(FILES "${_wmv_support}/Encryption/extraEncryptionKeys.csv" DESTINATION "${WMV_INSTALL_DIR}")
-install(FILES "${WMV_RUNTIME_DIR}/listfile.csv" DESTINATION "${WMV_INSTALL_DIR}" OPTIONAL)
+install(FILES "${_wmv_listfile}" DESTINATION "${WMV_INSTALL_DIR}" OPTIONAL)
 # The add-on is a single __init__.py; its __pycache__ must not travel.
 install(DIRECTORY "${WMV_SRC}/blender_addon/io_import_wmv_fbx"
         DESTINATION "${WMV_INSTALL_DIR}/blender_addon"
@@ -108,3 +127,5 @@ foreach(_size 16 24 32 48)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/appicon-${_size}.png"
           DESTINATION "share/icons/hicolor/${_size}x${_size}/apps" RENAME mviewer.png)
 endforeach()
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/appicon.png"
+        DESTINATION "share/icons/hicolor/512x512/apps" RENAME mviewer.png)
