@@ -1677,11 +1677,21 @@ int main(int argc, char** argv)
       QMessageBox box(QMessageBox::Critical, QString(WMV_APP_NAME),
                       QObject::tr("Die 3D-Ansicht konnte nicht gestartet werden."),
                       QMessageBox::Ok);
+#ifdef Q_OS_LINUX
+      box.setInformativeText(
+          QObject::tr("Das Programm braucht OpenGL über X11 (GLX). Häufige Ursachen:\n\n"
+                      "• kein OpenGL-Treiber installiert (Mesa bzw. der NVIDIA-Treiber)\n"
+                      "• Sitzung ohne GLX, etwa über SSH, VNC oder Remotedesktop\n"
+                      "• die Umgebungsvariable QT_QPA_PLATFORM nennt eine Plattform ohne "
+                      "OpenGL (offscreen, vnc …)\n"
+                      "• virtuelle Maschine ohne 3D-Beschleunigung"));
+#else
       box.setInformativeText(
           QObject::tr("Das Programm braucht OpenGL. Häufige Ursachen:\n\n"
                       "• Start über Remotedesktop — dort steht meist kein OpenGL bereit\n"
                       "• Grafiktreiber veraltet oder nur der Windows-Standardtreiber aktiv\n"
                       "• virtuelle Maschine ohne Grafikdurchreichung"));
+#endif
       box.setDetailedText(why);
       box.exec();
     }
