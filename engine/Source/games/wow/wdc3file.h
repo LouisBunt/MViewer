@@ -1,6 +1,8 @@
 #ifndef WDC3FILE_H
 #define WDC3FILE_H
 
+#include <cstdint>
+
 #include "types.h"
 #include "wdb5file.h"
 
@@ -117,6 +119,7 @@ private:
   void readWDC3Header();
 
   bool readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const;
+  bool readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const;
 
   // Start of the field declared at `fieldPos` inside a SPARSE record, found by walking the
   // fields in front of it. Null if the walk would leave the section buffer.

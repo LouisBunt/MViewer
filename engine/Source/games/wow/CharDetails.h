@@ -8,6 +8,7 @@
 #ifndef _CHARDETAILS_H_
 #define _CHARDETAILS_H_
 
+#include <cstdint>
 #include <set>
 
 #include "CharTexture.h"
@@ -232,12 +233,23 @@ private:
   // map has no requirement and is always available. See isChoiceAvailable().
   struct ChoiceReq
   {
-    long long raceMask = 0;
+    std::uint64_t raceMask = 0; // RaceMasks, both halves; the bits are ChrRaces.PlayableRaceBit (RaceMask.h)
     long long classMask = 0;
+    bool forPlayers = true;   // ReqType has 0x1; without it the look belongs to creatures only
     bool unlockGated = false; // ReqAchievementID / ReqQuestID / ReqItemModifiedAppearanceID set
   };
   std::map<uint, ChoiceReq> choiceReq_;
   bool isChoiceAvailable(uint chrCustomizationChoiceID) const;
+
+  // What the requirements above are checked against, read from ChrRaces for the model's
+  // race by readRaceForRequirements(): the race's bit in a race mask, and whether players
+  // can be of that race. A form that a playable race takes (the Dracthyr visage, the
+  // worgen's human form) counts as that race. raceKnown_ is false when the table could not
+  // tell; no choice is then held back on account of the race.
+  void readRaceForRequirements(int raceID);
+  bool raceKnown_ = false;
+  int raceBit_ = -1;
+  bool playerRace_ = false;
 
   // When a choice adds a skinned model whose texture comes from a direct-bind material
   // gated by another option (e.g. the DH blindfold texture is gated by the DH eye-glow

@@ -86,6 +86,7 @@ set(headers animated.h
       MpqFileProvider.h
       particle.h
       RaceInfos.h
+      RaceMask.h
       RenderTexture.h
       TabardDetails.h
       TextureAnim.h
@@ -97,6 +98,7 @@ set(headers animated.h
       wdc1file.h
       wdc2file.h
       wdc3file.h
+      wdcfield.h
       wmo.h
       WMOFog.h
       WMOGroup.h

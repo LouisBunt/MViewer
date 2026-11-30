@@ -1,6 +1,8 @@
 #ifndef WDC1FILE_H
 #define WDC1FILE_H
 
+#include <cstdint>
+
 #include <QString>
 
 #include "types.h"
@@ -106,6 +108,7 @@ private:
   void readWDBC1Header();
 
   bool readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const;
+  bool readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const;
   uint32 readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
 
   header m_header;

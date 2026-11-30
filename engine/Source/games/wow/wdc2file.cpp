@@ -1,4 +1,5 @@
 #include "wdc2file.h"
+#include "wdcfield.h"
 
 #include "logger/Logger.h"
 
@@ -532,18 +533,13 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
 
     for (uint i = 0; i < field->arraySize; i++)
     {
-#ifdef _WIN32
+      // A 64-bit column is read at its full width, into val64. Every other column goes through
+      // val in 32 bits, as it always has.
+      const bool wide = (field->type == "int64" || field->type == "uint64");
       unsigned int val = 0;
-#else
-      // The 64-bit cases below copy 8 bytes out of val. With 4 bytes of room the other half
-      // is whatever lies next on the stack -- with GCC that differs from one C library to the
-      // next, and a ChrCustomizationReq.RaceMask read that way left characters without skin
-      // on one system and not on another. Here val has the room, and the half nothing writes
-      // is zero.
-      unsigned int wide[2] = { 0, 0 };
-      unsigned int & val = wide[0];
-#endif
-      if (!readFieldValue(recordIndex, field->pos, i, field->arraySize, val))
+      std::uint64_t val64 = 0;
+      if (!(wide ? readFieldValue64(recordIndex, field->pos, i, field->arraySize, val64)
+                 : readFieldValue(recordIndex, field->pos, i, field->arraySize, val)))
         continue;
 
       if (field->type == "text")
@@ -558,7 +554,7 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
             if (structure->fields[f]->isKey)
               continue;
 
-            if (structure->fields[f]->type == "uint64")
+            if (structure->fields[f]->type == "uint64" || structure->fields[f]->type == "int64")
             {
               ptr += 8;
             }
@@ -639,16 +635,14 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
       {
           std::stringstream ss;
           std::int64_t intValue;
-          std::memcpy(&intValue, &val, sizeof(std::int64_t));
+          std::memcpy(&intValue, &val64, sizeof(std::int64_t));
           ss << intValue;
           result.push_back(ss.str());
       }
       else if (field->type == "uint64")
       {
           std::stringstream ss;
-          std::uint64_t uintValue;
-          std::memcpy(&uintValue, &val, sizeof(std::uint64_t));
-          ss << uintValue;
+          ss << val64;
           result.push_back(ss.str());
       }
       else if (field->type == "int")
@@ -768,6 +762,38 @@ bool WDC2File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex,
       return false;
   }
   return true;
+}
+
+// The value of a 64-bit column, all of it. See wdcfield.h for how the formats store one.
+bool WDC2File::readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const
+{
+  result = 0;
+  if (recordIndex >= m_recordOffsets.size() || fieldIndex >= m_fieldStorageInfo.size())
+    return false;
+
+  const field_storage_info & info = m_fieldStorageInfo[fieldIndex];
+
+  const unsigned char * pallet = nullptr;
+  const auto palletIt = m_palletBlockOffsets.find(fieldIndex);
+  if (palletIt != m_palletBlockOffsets.end())
+    pallet = getBuffer() + palletIt->second;
+
+  // This record's own entry in the field's common data, if it has one.
+  std::uint32_t commonValue = 0;
+  bool hasCommonValue = false;
+  const auto commonIt = m_commonData.find(fieldIndex);
+  if (commonIt != m_commonData.end() && recordIndex < m_IDs.size())
+  {
+    const auto valueIt = commonIt->second.find(m_IDs[recordIndex]);
+    if (valueIt != commonIt->second.end())
+    {
+      commonValue = valueIt->second;
+      hasCommonValue = true;
+    }
+  }
+
+  return wdc::readField64(info, m_recordOffsets[recordIndex], pallet, info.additional_data_size,
+                          hasCommonValue ? &commonValue : nullptr, arrayIndex, arraySize, result);
 }
 
 uint32 WDC2File::readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const

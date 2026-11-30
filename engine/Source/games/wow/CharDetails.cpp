@@ -10,6 +10,7 @@
 #include "animated.h" // randint
 #include "CharDetailsEvent.h"
 #include "Game.h"
+#include "RaceMask.h"
 #include "WoWModel.h"
 #include "logger/Logger.h"
 
@@ -312,11 +313,13 @@ void CharDetails::fillCustomizationMap()
 
   // Load per-choice requirement fields so we can hide choices that don't apply to
   // this character: class/race gating (e.g. Demon-Hunter-only horns/blindfold on a
-  // regular character) and "borrowed"/collectible appearances the account must unlock
-  // (achievement/quest/transmog item). See isChoiceAvailable() for how each is used.
+  // regular character), looks that only creatures have, and collectible appearances the
+  // account must unlock (achievement/quest/transmog item). See isChoiceAvailable() for how
+  // each is used.
   auto reqs = GAMEDATABASE.sqlQuery(
-    "SELECT ChrCustomizationChoice.ID, ChrCustomizationReq.ClassMask, ChrCustomizationReq.RaceMask, "
-    "ChrCustomizationReq.ReqAchievementID, ChrCustomizationReq.ReqQuestID, ChrCustomizationReq.ReqItemModifiedAppearanceID "
+    "SELECT ChrCustomizationChoice.ID, ChrCustomizationReq.ClassMask, ChrCustomizationReq.RaceMasks, "
+    "ChrCustomizationReq.ReqAchievementID, ChrCustomizationReq.ReqQuestID, ChrCustomizationReq.ReqItemModifiedAppearanceID, "
+    "ChrCustomizationReq.ReqType "
     "FROM ChrCustomizationChoice "
     "JOIN ChrCustomizationReq ON ChrCustomizationReq.ID = ChrCustomizationChoice.ChrCustomizationReqID "
     "WHERE ChrCustomizationChoice.ChrCustomizationReqID != 0");
@@ -325,13 +328,55 @@ void CharDetails::fillCustomizationMap()
     {
       ChoiceReq cr;
       cr.classMask = r[1].toLongLong();
-      cr.raceMask = r[2].toLongLong();
+      // The column is a signed 64-bit number, so a mask with bit 63 set arrives negative
+      // (all races: -1). The bits are what counts.
+      cr.raceMask = static_cast<std::uint64_t>(r[2].toLongLong());
       cr.unlockGated = (r[3].toLongLong() != 0) || (r[4].toLongLong() != 0) || (r[5].toLongLong() != 0);
+      cr.forPlayers = (r[6].toLongLong() & 0x1) != 0;
       choiceReq_[r[0].toUInt()] = cr;
     }
 
+  readRaceForRequirements(infos.raceID);
+
   for (auto &option : choicesPerOptionMap_)
     fillCustomizationMapForOption(option.first);
+}
+
+void CharDetails::readRaceForRequirements(int raceID)
+{
+  raceKnown_ = false;
+  raceBit_ = wow::RACE_BIT_NONE;
+  playerRace_ = false;
+
+  auto races = GAMEDATABASE.sqlQuery(
+    "SELECT ID, PlayableRaceBit, UnalteredVisualRaceID, UnalteredVisualCustomizationRaceID FROM ChrRaces");
+  if (!races.valid)
+    return; // a table definition without these columns
+
+  int ownBit = wow::RACE_BIT_NONE;
+  int wearerBit = wow::RACE_BIT_NONE; // of a playable race that has this one as its other form
+  for (auto & r : races.values)
+  {
+    const int bit = r[1].toInt();
+    if (r[0].toInt() == raceID)
+    {
+      raceKnown_ = true;
+      ownBit = bit;
+    }
+    else if (bit >= 0 && (r[2].toInt() == raceID || r[3].toInt() == raceID))
+    {
+      wearerBit = bit;
+    }
+  }
+
+  if (!raceKnown_)
+    return;
+
+  // The Dracthyr visage (races 75 and 76) and the worgen's human form (23) are races of
+  // their own without a bit. The Dracthyr (52, 70) and the worgen (22) name them as their
+  // unaltered form, and a character in that form is still a Dracthyr or a worgen.
+  raceBit_ = (ownBit >= 0) ? ownBit : wearerBit;
+  playerRace_ = (raceBit_ >= 0);
 }
 
 bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
@@ -340,52 +385,37 @@ bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
   if (it == choiceReq_.end())
     return true; // no requirement -> available to everyone
 
-  const long long raceMask = it->second.raceMask;
-  const int rid = (model_ && model_->infos.raceID > 0) ? model_->infos.raceID : 0;
+  const ChoiceReq & req = it->second;
 
   // 1. Unlock-gated appearances. A ChrCustomizationReq with an achievement, quest or
-  // transmog-item requirement is a collectible/"borrowed" look the account has to earn;
-  // the in-game appearance editor hides them by default and WMV cannot evaluate the
-  // condition, so drop them. This replaces an older guess (RaceMask == 0xFFFFFFFF) that
-  // mis-classified the *normal* "all classic races" mask as junk -- which silently
-  // wiped out every hair/ear/jewellery/skin choice on Blood Elf and left it bald with
-  // empty customization dropdowns. The real gate is these unlock fields.
-  if (it->second.unlockGated)
+  // transmog-item requirement is a collectible look the account has to earn; the in-game
+  // appearance editor hides them by default and WMV cannot evaluate the condition, so
+  // drop them.
+  if (req.unlockGated)
     return false;
 
-  // 2. Race gating. RaceMask is a 64-bit race bitmask (race N => bit N-1); 0 = no race
-  // restriction. The low 32 bits set (0xFFFFFFFF) is the "all classic races" baseline.
-  // Two cases must be told apart:
-  //   * low == 0xFFFFFFFF and NO high bits  -> a genuine all-core-races appearance
-  //     (real hair, eyes, etc.) -> keep for any classic race.
-  //   * low == 0xFFFFFFFF and high bits set -> the entry actually targets the high
-  //     (allied/Evoker) races and a classic race is only incidentally in the baseline:
-  //     e.g. the Evoker "Primalist" eye colours and Dracthyr "Slit/Star/Glow" eye
-  //     styles. A classic race (id <= 32, its bit lives in the always-set low word)
-  //     should NOT show these, so drop them. A high race (id > 32) IS genuinely the
-  //     target, so it keeps them -- this is what stops the Dracthyr dragon (whose own
-  //     bit 52/70 is not set, but which is covered by the broad baseline) from losing
-  //     all of its customization.
-  if (raceMask != 0 && rid > 0)
-  {
-    const unsigned long long m = static_cast<unsigned long long>(raceMask);
-    const bool broadClassic = (m & 0xFFFFFFFFull) == 0xFFFFFFFFull;
-    const bool hasHighBits = (m >> 32) != 0;
-    if (broadClassic)
-    {
-      if (hasHighBits && rid <= 32)
-        return false; // borrowed allied/Evoker appearance, not for this classic race
-      // else: applies broadly to this race -> keep
-    }
-    else if (rid <= 64) // narrow, genuinely race-specific mask (avoid 1<<69 for race 70)
-    {
-      const unsigned long long raceBit = 1ull << (rid - 1);
-      if ((m & raceBit) == 0)
-        return false;
-    }
-  }
+  // 2. Looks of creatures. ReqType is a set of flags, and every requirement a player's
+  // character can meet has 0x1 in it. The few rows without it are the "Transmog"
+  // placeholder (ReqType 4) and what the game puts on creatures that use a player model
+  // (ReqType 2): the "Primalist" eye colours, the eye shapes "Slit", "Star" and "Glow" with
+  // the fourteen eye colours they act on, 19 of the orc's 35 skin colours, "Skardyn" hair
+  // on the Earthen. They hang on the models of all races alike, with a race mask that lets
+  // everybody through, so nothing but this flag tells them from a race's own looks. The
+  // game does not offer them to players, and on a player race they are left out here. A
+  // creature-only race (skeleton, thin human, ...) has nothing else, and keeps them.
+  //
+  // The tables do not say what the bits of ReqType mean; this reading rests on which rows
+  // carry which value in build 12.1.5.
+  if (!req.forPlayers && playerRace_)
+    return false;
 
-  // 3. ChrCustomizationReq.ClassMask is an int32 class bitmask (class N => bit N-1).
+  // 3. Race gating: RaceMasks lists the races a choice is for (RaceMask.h). On the models
+  // of the playable races every mask is "any race" in 12.1.5; the masks that do pick races
+  // sit on the druid's shapes and on a few troll and Draenei looks that are also unlock-gated.
+  if (raceKnown_ && !wow::raceMaskAllows(req.raceMask, raceBit_))
+    return false;
+
+  // 4. ChrCustomizationReq.ClassMask is an int32 class bitmask (class N => bit N-1).
   // 0 = no class restriction; "all classes" comes through as the unsigned int32
   // sentinel 0xFFFFFFFF (NOT -1, since it's read unsigned). We only model Demon
   // Hunter specially: hide a choice only when it is DEMON-HUNTER-EXCLUSIVE -- the
@@ -393,7 +423,7 @@ bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
   // Demon Hunter mode. Masking to the 13 player-class bits makes the "all classes"
   // value (0x1FFF / 0xFFFFFFFF) read as non-exclusive, so normal choices (hair,
   // eyes, skin, the "None" options) are never filtered out.
-  const long long classBits = it->second.classMask & 0x1FFFll; // player classes 1..13
+  const long long classBits = req.classMask & 0x1FFFll; // player classes 1..13
   const bool dhExclusive = (classBits != 0) && ((classBits & ~0x800ll) == 0);
   if (dhExclusive && !isDemonHunter_)
     return false;
