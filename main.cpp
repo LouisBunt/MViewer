@@ -120,6 +120,11 @@ static QStringList argList()
 // True when the run is driven by a script (--shot / --export and friends). A modal dialog
 // there would block forever instead of failing, so those runs report to the trace and exit.
 static bool g_scripted = false;
+#ifdef Q_OS_LINUX
+// A scripted run in which an export or the 3D view failed ends with a status other than 0, so
+// that a smoke test can rely on it. (On Windows such a run ends with 0, as it always did.)
+static bool g_scriptFailed = false;
+#endif
 
 // The source this run uses -- for the error texts, which differ between a folder and the CDN.
 static GameSource g_source;
@@ -1633,6 +1638,12 @@ int main(int argc, char** argv)
     const QString err = exporters->exportTo(host->model(), idx, a[1]);
     trace(err.isEmpty() ? QString("export OK -> %1").arg(a[1])
                         : QString("export FAILED: %1").arg(err));
+#ifdef Q_OS_LINUX
+    if (idx < 0)
+      trace(QString("  no exporter called '%1' is loaded").arg(a[0]));
+    if (!err.isEmpty())
+      g_scriptFailed = true;
+#endif
     // What the exporter measured on the written file (STL: size, footprint, warnings) --
     // the trace is the only place a headless run can show it.
     if (err.isEmpty() && !exporters->lastReport().isEmpty())
@@ -1655,6 +1666,9 @@ int main(int argc, char** argv)
     if (f.open(QIODevice::WriteOnly | QIODevice::Text))
       QTextStream(&f) << why << "\n";
     trace("FATAL: OpenGL init failed -- " + why);
+#ifdef Q_OS_LINUX
+    g_scriptFailed = true;
+#endif
 
     // This is the likeliest failure on hardware we have never seen -- remote desktop, a VM
     // without GPU passthrough, an ancient display driver. Writing it only to a file the user
@@ -1683,5 +1697,9 @@ int main(int argc, char** argv)
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
 #endif
   }
+#ifdef Q_OS_LINUX
+  if (g_scripted && g_scriptFailed && rc == 0)
+    return 1;
+#endif
   return rc;
 }
