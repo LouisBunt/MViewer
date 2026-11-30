@@ -140,6 +140,8 @@ private:
 
   unsigned char * m_sectionData;
   size_t m_sectionDataSize;
+  // Records from this index on come from the sections after the first (m_extraSectionData).
+  size_t m_firstExtraRecord;
   unsigned char * m_palletData;
   // Buffers for sections beyond section 0 (WDC3 is multi-section). m_recordOffsets points
   // directly into these, so they must outlive parsing; freed in the destructor.

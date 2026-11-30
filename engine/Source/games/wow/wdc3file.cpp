@@ -16,7 +16,8 @@
 #define WDC3_READ_DEBUG_FIRST_RECORDS 0
 
 WDC3File::WDC3File(const QString & file):
-WDB5File(file), m_sectionData(0), m_sectionDataSize(0), m_palletData(0)
+WDB5File(file), m_sectionHeader(0), m_sectionData(0), m_sectionDataSize(0), m_firstExtraRecord(0),
+m_palletData(0)
 {
 }
 
@@ -93,8 +94,8 @@ bool WDC3File::open()
   }
 #endif
 
-  field_structure * fieldStructure = new field_structure[fieldCount];
-  read(fieldStructure, fieldCount * sizeof(field_structure));
+  std::vector<field_structure> fieldStructure(fieldCount);
+  read(fieldStructure.data(), fieldCount * sizeof(field_structure));
 #if WDC3_READ_DEBUG > 3
   LOG_INFO << "--------------------------";
 #endif
@@ -300,28 +301,16 @@ bool WDC3File::open()
       {
         case FIELD_COMPRESSION::NONE:
         {
-          unsigned char * val = new unsigned char[info.field_size_bits / 8];
-          memcpy(val, recordOffset + info.field_offset_bits / 8, info.field_size_bits / 8);
-          m_IDs.push_back((*reinterpret_cast<unsigned int*>(val)));
-          break;
-        }
-        case FIELD_COMPRESSION::BITPACKED:
-        {
-          unsigned int Size = (info.field_size_bits + (info.field_offset_bits & 7) + 7) / 8;
-          unsigned int offset = info.field_offset_bits / 8;
-          unsigned char * val = new unsigned char[Size];
-
-          memcpy(val, recordOffset + offset, Size);
-
-          unsigned int id = (*reinterpret_cast<unsigned int*>(val));
-          id = id & ((1ull << info.field_size_bits) - 1);
-
-          m_IDs.push_back(id);
+          // As many bytes as the id has. An id of one byte (ChrClasses) used to be copied
+          // into a block of one byte and read from there as four, so its upper three bytes
+          // were whatever followed that block on the heap.
+          m_IDs.push_back(wdc::readLow32(recordOffset + info.field_offset_bits / 8, info.field_size_bits / 8));
           break;
         }
         case FIELD_COMPRESSION::COMMON_DATA:
           LOG_ERROR << "Reading ID from Common Data is not implemented";
           return false;
+        case FIELD_COMPRESSION::BITPACKED:
         case FIELD_COMPRESSION::BITPACKED_INDEXED:
         case FIELD_COMPRESSION::BITPACKED_SIGNED:
         {
@@ -452,6 +441,9 @@ bool WDC3File::open()
     }
   }
 
+  // Everything up to here lies in section 0; get() has to tell the records behind it apart.
+  m_firstExtraRecord = m_recordOffsets.size();
+
   // ----- Additional sections (WDC3+ is multi-section) -----
   // The block above only read section 0. New / recently-added records -- notably unreleased
   // content the installed client is entitled to (e.g. PTR raid bosses) -- live in further
@@ -459,8 +451,8 @@ bool WDC3File::open()
   // they resolve too. Encrypted sections you have no key for come back all-zeroed (CASC zeroes
   // what it cannot decrypt) and are skipped; sections whose key is present decrypt to plain data
   // and read like section 0. Per-section copy tables / sparse offset maps are not merged here
-  // (uncommon for this extra content); string fields of these extra records read back empty
-  // because get()'s bounds check rejects pointers outside section 0's buffer -- harmless, since
+  // (uncommon for this extra content); string fields of these extra records read back empty:
+  // get() only knows section 0's string block and leaves the others alone -- harmless, since
   // the resolved numeric ids (display -> model -> FileDataID) are what callers need.
   if ((m_header.flags & 0x01) == 0) // non-sparse tables only
   {
@@ -530,13 +522,6 @@ bool WDC3File::open()
               break;
             }
             case FIELD_COMPRESSION::BITPACKED:
-            {
-              uint Size = (idInfo.field_size_bits + (idInfo.field_offset_bits & 7) + 7) / 8;
-              if (Size > 4) Size = 4;
-              if (Size) memcpy(&id, recordOffset + idInfo.field_offset_bits / 8, Size);
-              id = id & ((1ull << idInfo.field_size_bits) - 1);
-              break;
-            }
             case FIELD_COMPRESSION::BITPACKED_INDEXED:
             case FIELD_COMPRESSION::BITPACKED_SIGNED:
               id = readBitpackedValue(idInfo, recordOffset);
@@ -808,10 +793,15 @@ std::vector<std::string> WDC3File::get(unsigned int recordIndex, const core::Tab
           }
           stringPtr = reinterpret_cast<char *>(ptr);
         }
-        else
+        else if (recordIndex < m_firstExtraRecord)
         {
           stringPtr = reinterpret_cast<char *>(recordOffset + m_fieldStorageInfo[field->pos].field_offset_bits / 8 + val - ((m_header.record_count - m_sectionHeader[0].record_count) * m_header.record_size));
         }
+        // else: a record of a further section. Its strings are in that section's own buffer,
+        // which is not read here, so the text is empty. Going on from recordOffset as above
+        // would give an address that has nothing to do with section 0's buffer, and whenever
+        // the two buffers happened to lie so that it fell inside, a piece of some other
+        // record's text came back -- a different one at every start (seen in Mount).
 
         const char * sp = reinterpret_cast<const char *>(stringPtr);
         if (!sp || sp < strStart || sp >= bufEnd)
@@ -930,6 +920,7 @@ std::vector<std::string> WDC3File::get(unsigned int recordIndex, const core::Tab
 WDC3File::~WDC3File()
 {
   close();
+  delete [] m_sectionHeader;
   delete [] m_sectionData;
   delete [] m_palletData;
   for (unsigned char * buf : m_extraSectionData)
@@ -963,9 +954,11 @@ bool WDC3File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex,
         fieldOffset += ((info.field_size_bits / 8 / arraySize) * arrayIndex);
       }
 
-      unsigned char * val = new unsigned char[fieldSize];
-      memcpy(val, fieldOffset, fieldSize);
-      
+      // The field is read where it lies, as many bytes as it has and four at most. It used
+      // to be copied into a block of exactly its size, which was then read as four bytes
+      // whatever that size was, and never freed.
+      result = wdc::readLow32(fieldOffset, fieldSize);
+
       // handle special case => when value is supposed to be 0, values read are all 0xFF
       // Don't understand why, so I use this ugly stuff...
       if (arraySize != 1)
@@ -973,18 +966,14 @@ bool WDC3File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex,
         uint nbFF = 0;
         for (uint i = 0; i < fieldSize; i++)
         {
-          if (val[i] == 0xFF)
+          if (fieldOffset[i] == 0xFF)
             nbFF++;
         }
 
         if (nbFF == fieldSize)
-        {
-          for (uint i = 0; i < fieldSize; i++)
-            val[i] = 0;
-        }
+          result = 0;
       }
-      result = (*reinterpret_cast<unsigned int*>(val));
-      result = result & ((1ull << (info.field_size_bits / arraySize)) - 1);
+      result = wdc::lowBits32(result, info.field_size_bits / arraySize);
       break;
     }
     case FIELD_COMPRESSION::BITPACKED:
@@ -1063,16 +1052,11 @@ bool WDC3File::readFieldValue64(unsigned int recordIndex, unsigned int fieldInde
 
 uint32 WDC3File::readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const
 {
-  unsigned int Size = (info.field_size_bits + (info.field_offset_bits & 7) + 7) / 8;
-  unsigned int offset = info.field_offset_bits / 8;
-  unsigned char * v = new unsigned char[Size];
-
-  memcpy(v, recordOffset + offset, Size);
-
-  uint32 result = (*reinterpret_cast<unsigned int*>(v));
-  result = result >> (info.field_offset_bits & 7);
-  result = result & ((1ull << info.field_size_bits) - 1);
-  return result;
+  // Read in place, the bytes the field occupies and no others (wdcfield.h). They used to be
+  // copied into a block of exactly their number, which was then read as four bytes and never
+  // freed; a field that begins inside a byte and reaches into a fifth one lost its top bits
+  // on the way.
+  return static_cast<uint32>(wdc::readBitpacked(recordOffset, info.field_offset_bits, info.field_size_bits));
 }
 
 

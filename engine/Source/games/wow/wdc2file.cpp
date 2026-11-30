@@ -62,8 +62,8 @@ bool WDC2File::open()
   fieldCount = m_header.field_count;
   stringSize = m_header.string_table_size;
 
-  section_header * sectionHeader = new section_header[m_header.section_count];
-  read(sectionHeader, sizeof(section_header) * m_header.section_count);
+  std::vector<section_header> sectionHeader(m_header.section_count);
+  read(sectionHeader.data(), sizeof(section_header) * m_header.section_count);
 
 #if WDC2_READ_DEBUG > 1
   for (uint i = 0; i < m_header.section_count; i++)
@@ -79,8 +79,8 @@ bool WDC2File::open()
   }
 #endif
 
-  field_structure * fieldStructure = new field_structure[fieldCount];
-  read(fieldStructure, fieldCount * sizeof(field_structure));
+  std::vector<field_structure> fieldStructure(fieldCount);
+  read(fieldStructure.data(), fieldCount * sizeof(field_structure));
 #if WDC2_READ_DEBUG > 3
   LOG_INFO << "--------------------------";
 #endif
@@ -229,24 +229,15 @@ bool WDC2File::open()
         {
           case FIELD_COMPRESSION::NONE:
           {
-            unsigned char * val = new unsigned char[info.field_size_bits/8];
-            memcpy(val, recordOffset + info.field_offset_bits / 8, info.field_size_bits / 8);
-            m_IDs.push_back((*reinterpret_cast<unsigned int*>(val)));
+            // As many bytes as the id has. It used to be copied into a block of exactly that
+            // size and read from there as four bytes, so an id shorter than four carried
+            // whatever followed that block on the heap.
+            m_IDs.push_back(wdc::readLow32(recordOffset + info.field_offset_bits / 8, info.field_size_bits / 8));
             break;
           }
           case FIELD_COMPRESSION::BITPACKED:
           {
-            unsigned int Size = (info.field_size_bits + (info.field_offset_bits & 7) + 7) / 8;
-            unsigned int offset = info.field_offset_bits / 8;
-            unsigned char * val = new unsigned char[Size];
-
-            memcpy(val, recordOffset + offset, Size);
-
-            unsigned int id = (*reinterpret_cast<unsigned int*>(val));
-            id = id & ((1ull << info.field_size_bits) - 1);
-
-            m_IDs.push_back(id);
-
+            m_IDs.push_back(readBitpackedValue(info, recordOffset));
             break;
           }
           case FIELD_COMPRESSION::COMMON_DATA:
@@ -698,8 +689,10 @@ bool WDC2File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex,
         fieldOffset += ((info.field_size_bits / 8 / arraySize) * arrayIndex);
       }
 
-      unsigned char * val = new unsigned char[fieldSize];
-      memcpy(val, fieldOffset, fieldSize);
+      // The field is read where it lies, as many bytes as it has and four at most. It used
+      // to be copied into a block of exactly its size, which was then read as four bytes
+      // whatever that size was, and never freed.
+      result = wdc::readLow32(fieldOffset, fieldSize);
 
       // handle special case => when value is supposed to be 0, values read are all 0xFF
       // Don't understand why, so I use this ugly stuff...
@@ -708,18 +701,14 @@ bool WDC2File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex,
         uint nbFF = 0;
         for (uint i = 0; i < fieldSize; i++)
         {
-          if (val[i] == 0xFF)
+          if (fieldOffset[i] == 0xFF)
             nbFF++;
         }
 
         if (nbFF == fieldSize)
-        {
-          for (uint i = 0; i < fieldSize; i++)
-            val[i] = 0;
-        }
+          result = 0;
       }
-      result = (*reinterpret_cast<unsigned int*>(val));
-      result = result & ((1ull << (info.field_size_bits / arraySize)) - 1);
+      result = wdc::lowBits32(result, info.field_size_bits / arraySize);
       break;
     }
     case FIELD_COMPRESSION::BITPACKED:
@@ -798,16 +787,11 @@ bool WDC2File::readFieldValue64(unsigned int recordIndex, unsigned int fieldInde
 
 uint32 WDC2File::readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const
 {
-  unsigned int Size = (info.field_size_bits + (info.field_offset_bits & 7) + 7) / 8;
-  unsigned int offset = info.field_offset_bits / 8;
-  unsigned char * v = new unsigned char[Size];
-
-  memcpy(v, recordOffset + offset, Size);
-
-  uint32 result = (*reinterpret_cast<unsigned int*>(v));
-  result = result >> (info.field_offset_bits & 7);
-  result = result & ((1ull << info.field_size_bits) - 1);
-  return result;
+  // Read in place, the bytes the field occupies and no others (wdcfield.h). They used to be
+  // copied into a block of exactly their number, which was then read as four bytes and never
+  // freed; a field that begins inside a byte and reaches into a fifth one lost its top bits
+  // on the way.
+  return static_cast<uint32>(wdc::readBitpacked(recordOffset, info.field_offset_bits, info.field_size_bits));
 }
 
 

@@ -86,9 +86,6 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
 - `THIRD-PARTY-NOTICES.txt` in the installed tree is worded for the Windows package.
 - `log.txt` holds many `SQL error: table ... already exists` and customisation `ERROR`
   lines on every start. They come from the engine and were there before the port.
-- `wowdb.sqlite` is not the same from one build of the database to the next: `ChrClasses.ID`
-  carries arbitrary bytes above its lowest one, and a few `Mount` names come out differently.
-  Seen while comparing databases for the race mask change; same code on Windows.
 - Uninitialised values were looked for only by filling the heap with different bytes
   (`MALLOC_PERTURB_`) and comparing the exports. Values on the stack are not covered.
 
@@ -96,10 +93,10 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
 
 Every change is inside `#ifdef _WIN32` / `Q_OS_LINUX` / `if(WIN32)` or its `else`, or does
 not change what MSVC compiles (a forward slash in an include, a header's letter case, a
-missing standard include, an equal type). Three exceptions change what Windows also uses:
+missing standard include, an equal type). Four exceptions change what Windows also uses:
 `resources/icons/swords.svg` (arc flags written out, same geometry), the Blender add-on (one
-more place to look, only when `LOCALAPPDATA` is not set), and the race mask of a
-customisation choice, described in the next section.
+more place to look, only when `LOCALAPPDATA` is not set), and the two changes to the table
+readers described in the next two sections.
 
 Build files:
 `.gitignore`, `CMakeLists.txt`, `engine/CMakeLists.txt`, `engine/cmake/common.cmake`,
@@ -162,6 +159,29 @@ before (the Dark Iron dwarf's except for the sparks in his beard, which differ b
 two runs). The new test `wdc_fields` needs no game data. Not compiled with MSVC; on Windows
 the offered choices change in ways that could not be compared here, because what the stack
 held there is not known.
+
+## The table readers no longer read past a field
+
+Added after the race mask change. The readers (`wdc1file.cpp`, `wdc2file.cpp`,
+`wdc3file.cpp`) copied a field into a heap block of exactly its size, read four bytes from
+that block whatever its size was, and never freed it. Where nothing masked the result the
+bytes behind the block came through: `ChrClasses.ID`, an id of one byte, was a different
+number above its lowest byte at every start. Fields are now read in place, as many bytes as
+they have (`wdcfield.h`), and nothing is allocated for it.
+
+A second defect made a few `Mount` names differ from one start to the next. Records from the
+sections after a table's first have their texts in a buffer the reader does not look into;
+their names are meant to be empty. The address was worked out all the same and compared with
+the first section's buffer, and when the two buffers happened to lie that way, a piece of
+another record's text came back. Such records now have an empty text every time (15 of 1705
+in `Mount` and 57 of 23160 in `Creature` in build 12.1.5.70961).
+
+Run on Linux against that build: AddressSanitizer reported three reads past a block and
+23.7 MB in 9.7 million blocks never freed while the database was built, and afterwards none
+of either from the readers. Three databases built one after the other are the same file byte
+for byte. Against three databases from before, all 47 tables are equal in every row except
+`ChrClasses.ID` (now 1 to 15) and the `Mount` names that had picked up text. Only the WDC3
+reader ran; this build has no table in the two older formats. Not compiled with MSVC.
 
 ## For the merge
 

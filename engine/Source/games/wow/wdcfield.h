@@ -35,6 +35,23 @@ namespace wdc
     return value;
   }
 
+  // What the readers take out of a field for a column of any other type: its first four bytes
+  // as a number. A field of one, two or three bytes is just those bytes -- nothing behind the
+  // field is looked at, so a neighbouring field or the end of the buffer cannot get into the
+  // value.
+  inline std::uint32_t readLow32(const unsigned char * p, std::size_t bytes)
+  {
+    return static_cast<std::uint32_t>(readLittleEndian(p, bytes < 4 ? bytes : 4));
+  }
+
+  // The low `bits` bits of a 32-bit value; from 32 bits on that is all of it.
+  inline std::uint32_t lowBits32(std::uint32_t value, unsigned int bits)
+  {
+    if (bits >= 32)
+      return value;
+    return value & ((static_cast<std::uint32_t>(1) << bits) - 1);
+  }
+
   // A bit-packed field: sizeBits bits, 64 at most, that begin offsetBits bits into the
   // record. It may begin inside a byte, so 64 bits can reach into a ninth one.
   inline std::uint64_t readBitpacked(const unsigned char * record, unsigned int offsetBits, unsigned int sizeBits)

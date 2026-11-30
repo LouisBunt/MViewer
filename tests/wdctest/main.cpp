@@ -89,6 +89,39 @@ void testLittleEndian()
   CHECK(wdc::readLittleEndian(bytes, 0) == 0);
 }
 
+// What a column of any type but int64/uint64 is read through: 32 bits, of which a short field
+// fills only its own bytes. The readers used to take four bytes from a copy of the field that
+// was exactly as long as the field, so a one-byte id (ChrClasses) came back with three bytes of
+// whatever lay behind that copy.
+void testLow32()
+{
+  // The field's bytes, and behind them bytes that must not get into the value.
+  const unsigned char bytes[8] = { 0x01, 0x23, 0x45, 0x67, 0xEE, 0xEE, 0xEE, 0xEE };
+  CHECK(wdc::readLow32(bytes, 0) == 0);
+  CHECK(wdc::readLow32(bytes, 1) == 0x01u);
+  CHECK(wdc::readLow32(bytes, 2) == 0x2301u);
+  CHECK(wdc::readLow32(bytes, 3) == 0x452301u);
+  CHECK(wdc::readLow32(bytes, 4) == 0x67452301u);
+  CHECK(wdc::readLow32(bytes, 8) == 0x67452301u);   // the low half of a wider field
+
+  CHECK(wdc::lowBits32(0xFFFFFFFFu, 0) == 0);
+  CHECK(wdc::lowBits32(0xFFFFFFFFu, 1) == 1u);
+  CHECK(wdc::lowBits32(0xFFFFFFFFu, 8) == 0xFFu);
+  CHECK(wdc::lowBits32(0xFFFFFFFFu, 31) == 0x7FFFFFFFu);
+  CHECK(wdc::lowBits32(0xFFFFFFFFu, 32) == 0xFFFFFFFFu);
+  CHECK(wdc::lowBits32(0x89ABCDEFu, 64) == 0x89ABCDEFu);  // no shift by the width of the type
+  CHECK(wdc::lowBits32(0x89ABCDEFu, 96) == 0x89ABCDEFu);
+
+  // A bit-packed field as the readers take it, cut to 32 bits. Six bits from bit 3 lie in two
+  // bytes; 30 bits from bit 5 reach into a fifth byte, which a four-byte read would lose.
+  std::vector<unsigned char> record(8, 0xFF);
+  putBits(record, 3, 6, 0x2A);
+  CHECK(static_cast<std::uint32_t>(wdc::readBitpacked(record.data(), 3, 6)) == 0x2Au);
+  putBits(record, 13, 30, 0x2ABCDEF1u);
+  CHECK(static_cast<std::uint32_t>(wdc::readBitpacked(record.data(), 13, 30)) == 0x2ABCDEF1u);
+  CHECK(static_cast<std::uint32_t>(wdc::readBitpacked(record.data(), 3, 6)) == 0x2Au);
+}
+
 void testBitpacked()
 {
   // Bits set in front of and behind every field, so a field that reads too far shows.
@@ -252,6 +285,7 @@ void testRaceMask()
 int main()
 {
   testLittleEndian();
+  testLow32();
   testBitpacked();
   testField64();
   testRaceMaskPallet();
