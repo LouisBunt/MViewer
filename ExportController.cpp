@@ -10,6 +10,7 @@
 #include <QSaveFile>
 #ifdef Q_OS_LINUX
 #include <QSettings>
+#include <QStandardPaths>
 
 #include "LinuxPlatform.h"
 #endif
@@ -26,10 +27,18 @@ namespace {
 // an add-on installed into Blender before the rename looks there and nowhere else.
 QString lastExportFilePath()
 {
+#ifdef Q_OS_LINUX
+  // No folder of its own in the home directory there: with the program's other data, in
+  // $XDG_DATA_HOME/MViewer, where the add-on looks first on Linux. Not the working directory --
+  // MVIEWER_DATA_HOME can move that, and the add-on could not know where to.
+  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+         + "/MViewer/last_export.txt";
+#else
   QString base = qEnvironmentVariable("LOCALAPPDATA");
   if (base.isEmpty())
     base = QDir::homePath();
   return base + "/WMVMidnight/last_export.txt";
+#endif
 }
 
 // One "FBX:<absolute path>" line. QSaveFile so the add-on can never read a half-written
