@@ -225,6 +225,19 @@ bool WDC2File::open()
       for (uint i = 0; i < recordCount; i++)
       {
         unsigned char * recordOffset = data + (i*recordSize);
+
+        // The header may count more records than the file holds, or place the id outside
+        // it: such a file is not read any further.
+        const size_t left = wdc::bytesFrom(getBuffer(), static_cast<size_t>(size), recordOffset);
+        const bool idFits = (info.storage_type == FIELD_COMPRESSION::NONE)
+                              ? wdc::plainFieldFits(info.field_offset_bits, info.field_size_bits, 0, 1, left)
+                              : wdc::bitpackedFieldFits(info.field_offset_bits, info.field_size_bits, left);
+        if (!idFits)
+        {
+          LOG_ERROR << "The id of record" << i << "lies outside the file" << fullname();
+          return false;
+        }
+
         switch (info.storage_type)
         {
           case FIELD_COMPRESSION::NONE:
@@ -531,7 +544,12 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
       std::uint64_t val64 = 0;
       if (!(wide ? readFieldValue64(recordIndex, field->pos, i, field->arraySize, val64)
                  : readFieldValue(recordIndex, field->pos, i, field->arraySize, val)))
+      {
+        // A field the file does not hold (wdcfield.h). The row still gets one value for
+        // each column, as in the WDC3 reader.
+        result.push_back(field->type == "text" ? "" : "0");
         continue;
+      }
 
       if (field->type == "text")
       {
@@ -540,7 +558,7 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
         {
           unsigned char * ptr = recordOffset;
           // iterate along record to get right position
-          for (int f = 0; f <= field->pos; f++)
+          for (int f = 0; f <= field->pos && f < static_cast<int>(structure->fields.size()); f++)
           {
             if (structure->fields[f]->isKey)
               continue;
@@ -551,8 +569,14 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
             }
             else
             {
-              std::string Val(reinterpret_cast<char *>(ptr));
-              ptr = ptr + Val.size() + 1;
+              // a text in front of this one; it ends with the file at the latest
+              const size_t there = wdc::bytesFrom(getBuffer(), static_cast<size_t>(size), ptr);
+              if (there == 0)
+              {
+                ptr = nullptr;
+                break;
+              }
+              ptr = ptr + strnlen(reinterpret_cast<char *>(ptr), there) + 1;
             }
           }
           stringPtr = reinterpret_cast<char *>(ptr);
@@ -562,7 +586,12 @@ std::vector<std::string> WDC2File::get(unsigned int recordIndex, const core::Tab
           stringPtr = reinterpret_cast<char *>(recordOffset + m_fieldStorageInfo[field->pos].field_offset_bits / 8 + val);
         }
 
-        std::string value(stringPtr);
+        // A text ends with the file at the latest, and one the file places outside itself
+        // is empty.
+        std::string value;
+        const size_t left = wdc::bytesFrom(getBuffer(), static_cast<size_t>(size), reinterpret_cast<unsigned char *>(stringPtr));
+        if (left != 0)
+          value.assign(stringPtr, strnlen(stringPtr, left));
         std::replace(value.begin(), value.end(), '"', '\'');
         result.push_back(value);
       }
@@ -672,88 +701,72 @@ WDC2File::~WDC2File()
   close();
 }
 
-bool WDC2File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const
+size_t WDC2File::recordBytes(unsigned int recordIndex) const
 {
-  unsigned char * recordOffset = m_recordOffsets[recordIndex];
-  field_storage_info info = m_fieldStorageInfo[fieldIndex];
-  switch (info.storage_type)
-  {
-    case FIELD_COMPRESSION::NONE:
-    {
-      uint fieldSize = info.field_size_bits / 8;
-      unsigned char * fieldOffset = recordOffset + info.field_offset_bits / 8;
+  if (recordIndex >= m_recordOffsets.size())
+    return 0;
+  return wdc::bytesFrom(getBuffer(), static_cast<size_t>(size), m_recordOffsets[recordIndex]);
+}
 
-      if (arraySize != 1)
-      {
-        fieldSize /= arraySize;
-        fieldOffset += ((info.field_size_bits / 8 / arraySize) * arrayIndex);
-      }
+const unsigned char * WDC2File::palletBlock(unsigned int fieldIndex, size_t & bytes) const
+{
+  bytes = 0;
+  const auto it = m_palletBlockOffsets.find(fieldIndex);
+  if (!getBuffer() || it == m_palletBlockOffsets.end() || it->second >= size)
+    return nullptr;
 
-      // The field is read where it lies, as many bytes as it has and four at most. It used
-      // to be copied into a block of exactly its size, which was then read as four bytes
-      // whatever that size was, and never freed.
-      result = wdc::readLow32(fieldOffset, fieldSize);
+  // The block's size is the file's word. No more of it is read than the file has.
+  bytes = static_cast<size_t>(size - it->second);
+  if (bytes > m_fieldStorageInfo[fieldIndex].additional_data_size)
+    bytes = m_fieldStorageInfo[fieldIndex].additional_data_size;
+  return getBuffer() + it->second;
+}
 
-      // handle special case => when value is supposed to be 0, values read are all 0xFF
-      // Don't understand why, so I use this ugly stuff...
-      if (arraySize != 1)
-      {
-        uint nbFF = 0;
-        for (uint i = 0; i < fieldSize; i++)
-        {
-          if (fieldOffset[i] == 0xFF)
-            nbFF++;
-        }
+bool WDC2File::commonValue(unsigned int recordIndex, unsigned int fieldIndex, std::uint32_t & value) const
+{
+  const auto fieldIt = m_commonData.find(fieldIndex);
+  if (fieldIt == m_commonData.end() || recordIndex >= m_IDs.size())
+    return false;
 
-        if (nbFF == fieldSize)
-          result = 0;
-      }
-      result = wdc::lowBits32(result, info.field_size_bits / arraySize);
-      break;
-    }
-    case FIELD_COMPRESSION::BITPACKED:
-    case FIELD_COMPRESSION::BITPACKED_SIGNED:
-    {
-      result = readBitpackedValue(info, recordOffset);
-      break;
-    }
-    case FIELD_COMPRESSION::COMMON_DATA:
-    { 
-      result = info.val1;
-      auto mapIt = m_commonData.find(fieldIndex);
-      if (mapIt != m_commonData.end())
-      {
-        auto valIt = mapIt->second.find(m_IDs[recordIndex]);
-        if (valIt != mapIt->second.end())
-          result = valIt->second;
-      }
-      break;
-    }
-    case FIELD_COMPRESSION::BITPACKED_INDEXED:
-    {                                          
-      uint32 index = readBitpackedValue(info, recordOffset);
-      auto it = m_palletBlockOffsets.find(fieldIndex);
-      uint32 offset = it->second + index * 4;
-      memcpy(&result, getBuffer() + offset, 4);
-      break;
-    }
-    case FIELD_COMPRESSION::BITPACKED_INDEXED_ARRAY:
-    {
-      uint32 index = readBitpackedValue(info, recordOffset);
-      auto it = m_palletBlockOffsets.find(fieldIndex);
-      uint32 offset = it->second + index * arraySize * 4 + arrayIndex * 4;
-      memcpy(&result, getBuffer() + offset, 4);
-      break;
-    }
+  const auto valueIt = fieldIt->second.find(m_IDs[recordIndex]);
+  if (valueIt == fieldIt->second.end())
+    return false;
 
-    default:
-      LOG_ERROR << "Reading data from type" << info.storage_type << "is not implemented";
-      return false;
-  }
+  value = valueIt->second;
   return true;
 }
 
-// The value of a 64-bit column, all of it. See wdcfield.h for how the formats store one.
+// The value of a column of any type but int64/uint64, in 32 bits. See wdcfield.h for how the
+// formats store one and for what is not read.
+bool WDC2File::readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const
+{
+  result = 0;
+  if (recordIndex >= m_recordOffsets.size() || fieldIndex >= m_fieldStorageInfo.size())
+    return false;
+
+  const field_storage_info & info = m_fieldStorageInfo[fieldIndex];
+  if (info.storage_type > wdc::STORAGE_BITPACKED_SIGNED)
+  {
+    LOG_ERROR << "Reading data from type" << info.storage_type << "is not implemented";
+    return false;
+  }
+
+  size_t palletBytes = 0;
+  const unsigned char * pallet = nullptr;
+  if (info.storage_type == FIELD_COMPRESSION::BITPACKED_INDEXED || info.storage_type == FIELD_COMPRESSION::BITPACKED_INDEXED_ARRAY)
+    pallet = palletBlock(fieldIndex, palletBytes);
+
+  std::uint32_t common = 0;
+  const bool hasCommon = (info.storage_type == FIELD_COMPRESSION::COMMON_DATA) && commonValue(recordIndex, fieldIndex, common);
+
+  std::uint32_t value = 0;
+  const bool ok = wdc::readField32(info, m_recordOffsets[recordIndex], recordBytes(recordIndex), pallet, palletBytes,
+                                   hasCommon ? &common : nullptr, arrayIndex, arraySize, value);
+  result = value;
+  return ok;
+}
+
+// The value of a 64-bit column, all of it.
 bool WDC2File::readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const
 {
   result = 0;
@@ -762,27 +775,14 @@ bool WDC2File::readFieldValue64(unsigned int recordIndex, unsigned int fieldInde
 
   const field_storage_info & info = m_fieldStorageInfo[fieldIndex];
 
-  const unsigned char * pallet = nullptr;
-  const auto palletIt = m_palletBlockOffsets.find(fieldIndex);
-  if (palletIt != m_palletBlockOffsets.end())
-    pallet = getBuffer() + palletIt->second;
+  size_t palletBytes = 0;
+  const unsigned char * pallet = palletBlock(fieldIndex, palletBytes);
 
-  // This record's own entry in the field's common data, if it has one.
-  std::uint32_t commonValue = 0;
-  bool hasCommonValue = false;
-  const auto commonIt = m_commonData.find(fieldIndex);
-  if (commonIt != m_commonData.end() && recordIndex < m_IDs.size())
-  {
-    const auto valueIt = commonIt->second.find(m_IDs[recordIndex]);
-    if (valueIt != commonIt->second.end())
-    {
-      commonValue = valueIt->second;
-      hasCommonValue = true;
-    }
-  }
+  std::uint32_t common = 0;
+  const bool hasCommon = commonValue(recordIndex, fieldIndex, common);
 
-  return wdc::readField64(info, m_recordOffsets[recordIndex], pallet, info.additional_data_size,
-                          hasCommonValue ? &commonValue : nullptr, arrayIndex, arraySize, result);
+  return wdc::readField64(info, m_recordOffsets[recordIndex], recordBytes(recordIndex), pallet, palletBytes,
+                          hasCommon ? &common : nullptr, arrayIndex, arraySize, result);
 }
 
 uint32 WDC2File::readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const

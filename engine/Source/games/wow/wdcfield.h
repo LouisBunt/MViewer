@@ -1,14 +1,17 @@
 #ifndef WDCFIELD_H
 #define WDCFIELD_H
 
-// Reading one field of a WDC1/WDC2/WDC3 record at its full width, for the columns
-// database.xml declares as int64 or uint64.
+// Reading one field of a WDC1/WDC2/WDC3 record: in 32 bits, which is all a column of most
+// types needs (readField32), and at its full width for the columns database.xml declares as
+// int64 or uint64 (readField64). A 64-bit column used to be read in 32 bits as well, and the
+// half that did not fit was then taken from whatever lay behind the 32-bit variable.
 //
-// The readers' own readFieldValue() hands a value back in 32 bits, which is all a field of
-// any other type needs. A 64-bit column used to go through it as well, and the half that did
-// not fit was then taken from whatever lay behind the 32-bit variable. The functions here
-// read all of it instead. They know nothing of the engine or of Qt, so that
-// tests/wdctest can run them on a few hand-made bytes without game data.
+// Where a field lies and how long it is comes from the file. Both functions are therefore
+// told how many bytes there are to read at the record and in the field's pallet block, and
+// read nothing beyond: a field that does not fit is not read, and the caller gets false.
+//
+// Nothing here knows of the engine or of Qt, so that tests/wdctest can run it on a few
+// hand-made bytes without game data.
 
 #include <cstddef>
 #include <cstdint>
@@ -82,12 +85,138 @@ namespace wdc
     return (value ^ sign) - sign;
   }
 
+  // How many bytes can be read from p on, p being a place in the block of `size` bytes at
+  // `begin`. 0 if p is null or not in the block: a record the file placed outside its data,
+  // or one a copy table names without there being a row to copy.
+  inline std::size_t bytesFrom(const unsigned char * begin, std::size_t size, const unsigned char * p)
+  {
+    if (!begin || !p)
+      return 0;
+    const std::uintptr_t first = reinterpret_cast<std::uintptr_t>(begin);
+    const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(p);
+    if (at < first || at - first >= size)
+      return 0;
+    return size - static_cast<std::size_t>(at - first);
+  }
+
+  // Whether element arrayIndex of a field kept in the record as whole bytes (STORAGE_NONE)
+  // lies within the recordBytes bytes there are at the record.
+  inline bool plainFieldFits(unsigned int offsetBits, unsigned int sizeBits,
+                             unsigned int arrayIndex, unsigned int arraySize, std::size_t recordBytes)
+  {
+    if (arraySize == 0 || arrayIndex >= arraySize)
+      return false;
+    const std::size_t elementBytes = sizeBits / 8 / arraySize;
+    return offsetBits / 8 + elementBytes * (static_cast<std::size_t>(arrayIndex) + 1) <= recordBytes;
+  }
+
+  // The same for the bytes readBitpacked() reads.
+  inline bool bitpackedFieldFits(unsigned int offsetBits, unsigned int sizeBits, std::size_t recordBytes)
+  {
+    if (sizeBits == 0)
+      return true;                 // nothing is read
+    if (sizeBits > 64)
+      sizeBits = 64;
+    return offsetBits / 8 + (sizeBits + (offsetBits & 7) + 7) / 8 <= recordBytes;
+  }
+
+  // Entry number `entry` of a pallet block of palletBytes bytes, a 32-bit number. False if
+  // there is no block or it has no such entry.
+  inline bool readPalletEntry(const unsigned char * pallet, std::size_t palletBytes, std::uint64_t entry, std::uint32_t & result)
+  {
+    result = 0;
+    if (!pallet || entry >= palletBytes / 4)
+      return false;
+    result = static_cast<std::uint32_t>(readLittleEndian(pallet + static_cast<std::size_t>(entry) * 4, 4));
+    return true;
+  }
+
+  // Element arrayIndex of a field, for a column of any type but int64/uint64: its value in 32
+  // bits, as the three readers have always taken it. The parameters are those of readField64
+  // below.
+  //
+  //   NONE              the element's first four bytes, or as many as it has. An array element
+  //                     whose bytes are all 0xFF is 0.
+  //   BITPACKED,        the low 32 bits of the field; the sign of a signed one is not carried
+  //   BITPACKED_SIGNED  into the bits above the field.
+  //   COMMON_DATA       this record's entry, or the field's default.
+  //   PALLET            the entry the record's index names.
+  //   PALLET_ARRAY      arraySize entries for each index; the value is entry arrayIndex of them.
+  //
+  // False, and result 0, if the storage type is unknown or the field does not lie within
+  // recordBytes or palletBytes.
+  template <class StorageInfo>
+  bool readField32(const StorageInfo & info, const unsigned char * record, std::size_t recordBytes,
+                   const unsigned char * pallet, std::size_t palletBytes,
+                   const std::uint32_t * common,
+                   unsigned int arrayIndex, unsigned int arraySize, std::uint32_t & result)
+  {
+    result = 0;
+    if (arraySize == 0)
+      return false;
+
+    switch (info.storage_type)
+    {
+      case STORAGE_NONE:
+      {
+        if (!plainFieldFits(info.field_offset_bits, info.field_size_bits, arrayIndex, arraySize, recordBytes))
+          return false;
+
+        const std::size_t elementBytes = info.field_size_bits / 8 / arraySize;
+        const unsigned char * element = record + info.field_offset_bits / 8 + elementBytes * arrayIndex;
+        result = readLow32(element, elementBytes);
+
+        // handle special case => when value is supposed to be 0, values read are all 0xFF
+        // Don't understand why, so I use this ugly stuff...
+        if (arraySize != 1)
+        {
+          std::size_t nbFF = 0;
+          for (std::size_t i = 0; i < elementBytes; i++)
+          {
+            if (element[i] == 0xFF)
+              nbFF++;
+          }
+
+          if (nbFF == elementBytes)
+            result = 0;
+        }
+        result = lowBits32(result, info.field_size_bits / arraySize);
+        return true;
+      }
+      case STORAGE_BITPACKED:
+      case STORAGE_BITPACKED_SIGNED:
+        if (!bitpackedFieldFits(info.field_offset_bits, info.field_size_bits, recordBytes))
+          return false;
+        result = static_cast<std::uint32_t>(readBitpacked(record, info.field_offset_bits, info.field_size_bits));
+        return true;
+      case STORAGE_COMMON_DATA:
+        result = common ? *common : info.val1;
+        return true;
+      case STORAGE_PALLET:
+      case STORAGE_PALLET_ARRAY:
+      {
+        if (!bitpackedFieldFits(info.field_offset_bits, info.field_size_bits, recordBytes))
+          return false;
+
+        // The index in 32 bits, as it has always been taken here.
+        const std::uint64_t index = static_cast<std::uint32_t>(readBitpacked(record, info.field_offset_bits, info.field_size_bits));
+        if (info.storage_type == STORAGE_PALLET)
+          return readPalletEntry(pallet, palletBytes, index, result);
+        return readPalletEntry(pallet, palletBytes, index * arraySize + arrayIndex, result);
+      }
+      default:
+        return false;
+    }
+  }
+
   // Element arrayIndex of a field, for a column declared with arraySize elements of 64 bits.
   //
   //   info         the field's field_storage_info (any of the three readers' structs)
   //   record       start of the record
+  //   recordBytes  how many bytes can be read from there on (bytesFrom)
   //   pallet       start of this field's block in the pallet data, or null if it has none
-  //   palletBytes  size of that block
+  //   palletBytes  how many bytes of that block there are: its size by the file, but no more
+  //                than the pallet data really has from there on
   //   common       this record's entry in the field's common data, or null if it has none
   //
   // How each storage type holds such a value:
@@ -102,10 +231,10 @@ namespace wdc
   //                     stores ChrCustomizationReq.RaceMasks. With one entry per element the
   //                     value is that entry.
   //
-  // False if the storage type is unknown or the pallet does not reach that far; result is
-  // then 0.
+  // False, and result 0, if the storage type is unknown or the field does not lie within
+  // recordBytes or palletBytes.
   template <class StorageInfo>
-  bool readField64(const StorageInfo & info, const unsigned char * record,
+  bool readField64(const StorageInfo & info, const unsigned char * record, std::size_t recordBytes,
                    const unsigned char * pallet, std::size_t palletBytes,
                    const std::uint32_t * common,
                    unsigned int arrayIndex, unsigned int arraySize, std::uint64_t & result)
@@ -118,15 +247,19 @@ namespace wdc
     {
       case STORAGE_NONE:
       {
+        if (!plainFieldFits(info.field_offset_bits, info.field_size_bits, arrayIndex, arraySize, recordBytes))
+          return false;
         const std::size_t elementBytes = info.field_size_bits / 8 / arraySize;
         result = readLittleEndian(record + info.field_offset_bits / 8 + elementBytes * arrayIndex, elementBytes);
         return true;
       }
       case STORAGE_BITPACKED:
-        result = readBitpacked(record, info.field_offset_bits, info.field_size_bits);
-        return true;
       case STORAGE_BITPACKED_SIGNED:
-        result = signExtend(readBitpacked(record, info.field_offset_bits, info.field_size_bits), info.field_size_bits);
+        if (!bitpackedFieldFits(info.field_offset_bits, info.field_size_bits, recordBytes))
+          return false;
+        result = readBitpacked(record, info.field_offset_bits, info.field_size_bits);
+        if (info.storage_type == STORAGE_BITPACKED_SIGNED)
+          result = signExtend(result, info.field_size_bits);
         return true;
       case STORAGE_COMMON_DATA:
         result = common ? *common : info.val1;
@@ -134,19 +267,29 @@ namespace wdc
       case STORAGE_PALLET:
       case STORAGE_PALLET_ARRAY:
       {
-        if (!pallet)
+        if (!pallet || !bitpackedFieldFits(info.field_offset_bits, info.field_size_bits, recordBytes))
           return false;
 
-        const std::size_t index = static_cast<std::size_t>(readBitpacked(record, info.field_offset_bits, info.field_size_bits));
-        std::size_t perIndex = 1;                // 32-bit entries the pallet holds for one index
+        const std::uint64_t index = readBitpacked(record, info.field_offset_bits, info.field_size_bits);
+        std::uint64_t perIndex = 1;              // 32-bit entries the pallet holds for one index
         if (info.storage_type == STORAGE_PALLET_ARRAY)
           perIndex = info.val3 ? info.val3 : arraySize;
-        const std::size_t perElement = perIndex / arraySize >= 2 ? 2 : 1;
-        const std::size_t first = index * perIndex + arrayIndex * perElement;
+        const std::uint64_t perElement = perIndex / arraySize >= 2 ? 2 : 1;
 
-        if ((first + perElement) * 4 > palletBytes)
+        // The index has up to 64 bits and comes from the file. It is compared with the last
+        // entry a value can begin at before anything is multiplied by it, so that no product
+        // can wrap around and pass for a small number.
+        const std::uint64_t entries = palletBytes / 4;
+        if (perElement > entries)
           return false;
-        result = readLittleEndian(pallet + first * 4, perElement * 4);
+        const std::uint64_t lastFirst = entries - perElement;
+        if (index > lastFirst / perIndex)
+          return false;
+        const std::uint64_t first = index * perIndex + static_cast<std::uint64_t>(arrayIndex) * perElement;
+        if (first > lastFirst)
+          return false;
+
+        result = readLittleEndian(pallet + static_cast<std::size_t>(first) * 4, static_cast<std::size_t>(perElement) * 4);
         return true;
       }
       default:

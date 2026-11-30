@@ -1,7 +1,9 @@
 // Tests for the two headers that read a 64-bit race mask out of the game's tables:
-// engine/Source/games/wow/wdcfield.h (a 64-bit column of a WDC1/WDC2/WDC3 record, in every
-// way the formats store one) and RaceMask.h (what such a mask says about a race). Both are
-// plain C++ without the engine, so a record is built here by hand: no game data, no Qt.
+// engine/Source/games/wow/wdcfield.h (a field of a WDC1/WDC2/WDC3 record, in 32 and in 64
+// bits, in every way the formats store one, and that nothing outside the record and the
+// pallet is read when the file says otherwise) and RaceMask.h (what such a mask says about a
+// race). Both are plain C++ without the engine, so a record is built here by hand: no game
+// data, no Qt.
 //
 // The defect behind them: a 64-bit column was read into 32 bits, and its upper half was then
 // taken from the stack. ChrCustomizationReq.RaceMasks, which decides the customisation
@@ -159,7 +161,7 @@ void testField64()
   // In the record, eight bytes. The upper half is what the old code never read.
   putBits(record, 0, 64, 0xAA2AAAAA4E0AB3B2ull);
   const Info plain = info(0, 64, wdc::STORAGE_NONE);
-  CHECK(wdc::readField64(plain, record.data(), nullptr, 0, nullptr, 0, 1, v));
+  CHECK(wdc::readField64(plain, record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v));
   CHECK(v == 0xAA2AAAAA4E0AB3B2ull);
   CHECK(static_cast<std::uint32_t>(v >> 32) == 0xAA2AAAAAu);
 
@@ -167,27 +169,27 @@ void testField64()
   putBits(record, 64, 64, 0x0000000000180008ull);
   putBits(record, 128, 64, 0xFFFFFFFF80000000ull);
   const Info pair = info(64, 128, wdc::STORAGE_NONE);
-  CHECK(wdc::readField64(pair, record.data(), nullptr, 0, nullptr, 0, 2, v) && v == 0x0000000000180008ull);
-  CHECK(wdc::readField64(pair, record.data(), nullptr, 0, nullptr, 1, 2, v) && v == 0xFFFFFFFF80000000ull);
-  CHECK(!wdc::readField64(pair, record.data(), nullptr, 0, nullptr, 2, 2, v) && v == 0);
+  CHECK(wdc::readField64(pair, record.data(), record.size(), nullptr, 0, nullptr, 0, 2, v) && v == 0x0000000000180008ull);
+  CHECK(wdc::readField64(pair, record.data(), record.size(), nullptr, 0, nullptr, 1, 2, v) && v == 0xFFFFFFFF80000000ull);
+  CHECK(!wdc::readField64(pair, record.data(), record.size(), nullptr, 0, nullptr, 2, 2, v) && v == 0);
 
   // A 64-bit column on a field that is only 32 bits wide in this layout: no more is read
   // than is there.
   const Info narrow = info(64, 32, wdc::STORAGE_NONE);
-  CHECK(wdc::readField64(narrow, record.data(), nullptr, 0, nullptr, 0, 1, v) && v == 0x00180008u);
+  CHECK(wdc::readField64(narrow, record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x00180008u);
 
   // Bit-packed, unsigned and signed, 37 bits from bit 3 of a byte.
   putBits(record, 195, 37, 0x1ABCDEF123ull);
-  CHECK(wdc::readField64(info(195, 37, wdc::STORAGE_BITPACKED), record.data(), nullptr, 0, nullptr, 0, 1, v));
+  CHECK(wdc::readField64(info(195, 37, wdc::STORAGE_BITPACKED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v));
   CHECK(v == 0x1ABCDEF123ull);
-  CHECK(wdc::readField64(info(195, 37, wdc::STORAGE_BITPACKED_SIGNED), record.data(), nullptr, 0, nullptr, 0, 1, v));
+  CHECK(wdc::readField64(info(195, 37, wdc::STORAGE_BITPACKED_SIGNED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v));
   CHECK(v == 0xFFFFFFFABCDEF123ull);                   // bit 36 is set: negative
 
   // Common data: the field's default, or this record's own entry.
   const Info common = info(0, 0, wdc::STORAGE_COMMON_DATA, 0, 0xFFFFFFFFu);
-  CHECK(wdc::readField64(common, record.data(), nullptr, 0, nullptr, 0, 1, v) && v == 0xFFFFFFFFull);
+  CHECK(wdc::readField64(common, record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0xFFFFFFFFull);
   const std::uint32_t own = 0x00000400u;
-  CHECK(wdc::readField64(common, record.data(), nullptr, 0, &own, 0, 1, v) && v == 0x400);
+  CHECK(wdc::readField64(common, record.data(), record.size(), nullptr, 0, &own, 0, 1, v) && v == 0x400);
 }
 
 // The case the defect was found on: ChrCustomizationReq.RaceMasks. The record holds a 5-bit
@@ -217,7 +219,7 @@ void testRaceMaskPallet()
   for (unsigned int index = 0; index < 4; index++)
   {
     putBits(record, 84, 5, index);
-    CHECK(wdc::readField64(masks, record.data(), pallet.data(), pallet.size(), nullptr, 0, 1, v));
+    CHECK(wdc::readField64(masks, record.data(), record.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v));
     CHECK(v == expected[index]);
   }
 
@@ -227,20 +229,151 @@ void testRaceMaskPallet()
 
   // An index beyond the pallet is refused, not read from whatever follows.
   putBits(record, 84, 5, 4);
-  CHECK(!wdc::readField64(masks, record.data(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 0);
-  CHECK(!wdc::readField64(masks, record.data(), nullptr, 0, nullptr, 0, 1, v));
+  CHECK(!wdc::readField64(masks, record.data(), record.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 0);
+  CHECK(!wdc::readField64(masks, record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v));
 
   // The same pallet read as a column of two 32-bit elements gives the halves one by one.
   putBits(record, 84, 5, 3);
-  CHECK(wdc::readField64(masks, record.data(), pallet.data(), pallet.size(), nullptr, 0, 2, v) && v == 0x4E0AB3B2u);
-  CHECK(wdc::readField64(masks, record.data(), pallet.data(), pallet.size(), nullptr, 1, 2, v) && v == 0xAA2AAAAAu);
+  CHECK(wdc::readField64(masks, record.data(), record.size(), pallet.data(), pallet.size(), nullptr, 0, 2, v) && v == 0x4E0AB3B2u);
+  CHECK(wdc::readField64(masks, record.data(), record.size(), pallet.data(), pallet.size(), nullptr, 1, 2, v) && v == 0xAA2AAAAAu);
 
   // A pallet of single numbers: the value is the 32-bit entry.
   putBits(record, 84, 5, 2);
   const Info single = info(84, 5, wdc::STORAGE_PALLET, static_cast<std::uint32_t>(pallet.size()));
-  CHECK(wdc::readField64(single, record.data(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 0x00000400u);
+  CHECK(wdc::readField64(single, record.data(), record.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 0x00000400u);
 
-  CHECK(!wdc::readField64(info(0, 8, 99), record.data(), nullptr, 0, nullptr, 0, 1, v)); // unknown storage
+  CHECK(!wdc::readField64(info(0, 8, 99), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v)); // unknown storage
+}
+
+// A column of any other type, in 32 bits: what the three readers' readFieldValue() returns.
+void testField32()
+{
+  std::vector<unsigned char> record(16, 0);
+  std::uint32_t v = 0;
+
+  // In the record: a field of one byte is that byte, whatever follows it.
+  record[0] = 0x07; record[1] = 0xEE; record[2] = 0xEE; record[3] = 0xEE;
+  CHECK(wdc::readField32(info(0, 8, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x07u);
+  // Four bytes, and of an eight-byte field the low half.
+  putBits(record, 32, 64, 0x0123456789ABCDEFull);
+  CHECK(wdc::readField32(info(32, 32, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x89ABCDEFu);
+  CHECK(wdc::readField32(info(32, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x89ABCDEFu);
+  // An array of three 16-bit numbers; an element of nothing but 0xFF is 0.
+  putBits(record, 96, 16, 0x1234); putBits(record, 112, 16, 0xFFFF);
+  const Info three = info(80, 48, wdc::STORAGE_NONE);
+  CHECK(wdc::readField32(three, record.data(), record.size(), nullptr, 0, nullptr, 1, 3, v) && v == 0x1234u);
+  CHECK(wdc::readField32(three, record.data(), record.size(), nullptr, 0, nullptr, 2, 3, v) && v == 0);
+  CHECK(!wdc::readField32(three, record.data(), record.size(), nullptr, 0, nullptr, 3, 3, v) && v == 0);
+  CHECK(!wdc::readField32(three, record.data(), record.size(), nullptr, 0, nullptr, 0, 0, v));
+
+  // Bit-packed: 30 bits from bit 5 of a byte reach into a fifth byte. The sign of a signed
+  // field is not spread into the bits above it; the readers never did that in 32 bits.
+  std::vector<unsigned char> packed(8, 0xFF);
+  putBits(packed, 13, 30, 0x2ABCDEF1u);
+  CHECK(wdc::readField32(info(13, 30, wdc::STORAGE_BITPACKED), packed.data(), packed.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x2ABCDEF1u);
+  CHECK(wdc::readField32(info(13, 30, wdc::STORAGE_BITPACKED_SIGNED), packed.data(), packed.size(), nullptr, 0, nullptr, 0, 1, v) && v == 0x2ABCDEF1u);
+
+  // Common data.
+  const Info common = info(0, 0, wdc::STORAGE_COMMON_DATA, 0, 77);
+  const std::uint32_t own = 5;
+  CHECK(wdc::readField32(common, record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v) && v == 77u);
+  CHECK(wdc::readField32(common, record.data(), record.size(), nullptr, 0, &own, 0, 1, v) && v == 5u);
+
+  // Pallet: entry 2 of four; pallet array: two entries for each index, the second of index 1.
+  std::vector<unsigned char> pallet(16, 0);
+  for (std::uint32_t i = 0; i < 4; i++)
+    putLE32(pallet, i * 4, 100 + i);
+  std::vector<unsigned char> indexed(2, 0);
+  putBits(indexed, 3, 4, 2);
+  CHECK(wdc::readField32(info(3, 4, wdc::STORAGE_PALLET, 16), indexed.data(), indexed.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 102u);
+  putBits(indexed, 3, 4, 1);
+  CHECK(wdc::readField32(info(3, 4, wdc::STORAGE_PALLET_ARRAY, 16, 0, 2), indexed.data(), indexed.size(), pallet.data(), pallet.size(), nullptr, 1, 2, v) && v == 103u);
+  // An index the pallet has no entry for, and a field without a pallet.
+  putBits(indexed, 3, 4, 4);
+  CHECK(!wdc::readField32(info(3, 4, wdc::STORAGE_PALLET, 16), indexed.data(), indexed.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v) && v == 0);
+  CHECK(!wdc::readField32(info(3, 4, wdc::STORAGE_PALLET, 16), indexed.data(), indexed.size(), nullptr, 0, nullptr, 0, 1, v));
+
+  CHECK(!wdc::readField32(info(0, 8, 99), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v)); // unknown storage
+}
+
+// Where a field lies and how long it is, is the file's word. A file that places one outside
+// the record or the pallet gets no value; nothing out there is read. Every buffer below is a
+// vector of exactly the bytes that may be read, so a sanitizer sees a read too far as well.
+void testBounds()
+{
+  // bytesFrom: what is left of a block from a place in it.
+  const unsigned char block[8] = { 0 };
+  CHECK(wdc::bytesFrom(block, 8, block) == 8);
+  CHECK(wdc::bytesFrom(block, 8, block + 7) == 1);
+  CHECK(wdc::bytesFrom(block, 8, block + 8) == 0);   // one past the end
+  CHECK(wdc::bytesFrom(block + 4, 4, block) == 0);   // in front of the block
+  CHECK(wdc::bytesFrom(block, 8, nullptr) == 0);     // a record a copy table found no row for
+  CHECK(wdc::bytesFrom(nullptr, 8, block) == 0);
+
+  std::vector<unsigned char> record(8, 0xFF);
+  std::uint64_t v64 = 1;
+  std::uint32_t v32 = 1;
+
+  // A whole field: eight bytes fit exactly, nine do not, and neither does one that begins
+  // behind the record.
+  CHECK(wdc::readField64(info(0, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64) && v64 == ALL);
+  CHECK(!wdc::readField64(info(8, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64) && v64 == 0);
+  CHECK(!wdc::readField64(info(0xFFF8, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64));
+  CHECK(wdc::readField32(info(32, 32, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v32) && v32 == 0xFFFFFFFFu);
+  CHECK(!wdc::readField32(info(40, 32, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v32) && v32 == 0);
+  // The second element of an array whose first still fits.
+  CHECK(wdc::readField32(info(32, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 0, 2, v32));
+  CHECK(!wdc::readField32(info(32, 64, wdc::STORAGE_NONE), record.data(), record.size(), nullptr, 0, nullptr, 1, 2, v32));
+
+  // Bit-packed: 61 bits from bit 3 end with the record; 62 bits need a ninth byte.
+  CHECK(wdc::readField64(info(3, 61, wdc::STORAGE_BITPACKED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64) && v64 == (ALL >> 3));
+  CHECK(!wdc::readField64(info(3, 62, wdc::STORAGE_BITPACKED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64) && v64 == 0);
+  CHECK(!wdc::readField64(info(60, 8, wdc::STORAGE_BITPACKED_SIGNED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v64));
+  CHECK(wdc::readField32(info(59, 5, wdc::STORAGE_BITPACKED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v32) && v32 == 0x1Fu);
+  CHECK(!wdc::readField32(info(60, 5, wdc::STORAGE_BITPACKED), record.data(), record.size(), nullptr, 0, nullptr, 0, 1, v32) && v32 == 0);
+
+  // A record that is not there (0 bytes to read): nothing is read from it. Common data
+  // needs no record.
+  CHECK(!wdc::readField64(info(0, 8, wdc::STORAGE_NONE), nullptr, 0, nullptr, 0, nullptr, 0, 1, v64));
+  CHECK(!wdc::readField64(info(0, 5, wdc::STORAGE_BITPACKED), nullptr, 0, nullptr, 0, nullptr, 0, 1, v64));
+  CHECK(!wdc::readField32(info(0, 8, wdc::STORAGE_NONE), nullptr, 0, nullptr, 0, nullptr, 0, 1, v32));
+  CHECK(!wdc::readField32(info(0, 5, wdc::STORAGE_BITPACKED), nullptr, 0, nullptr, 0, nullptr, 0, 1, v32));
+  CHECK(wdc::readField32(info(0, 0, wdc::STORAGE_COMMON_DATA, 0, 9), nullptr, 0, nullptr, 0, nullptr, 0, 1, v32) && v32 == 9u);
+
+  // The pallet. The file says its block has 1000 bytes; the caller found 16 and passes
+  // that. Index 3 is the last entry, a pair needs two.
+  std::vector<unsigned char> pallet(16, 0x11);
+  std::vector<unsigned char> index(8, 0);
+  const Info single = info(0, 62, wdc::STORAGE_PALLET, 1000);
+  const Info pairs = info(0, 62, wdc::STORAGE_PALLET_ARRAY, 1000, 0, 2);
+  putBits(index, 0, 62, 3);
+  CHECK(wdc::readField64(single, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0x11111111u);
+  CHECK(!wdc::readField64(pairs, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0);
+  putBits(index, 0, 62, 1);
+  CHECK(wdc::readField64(pairs, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0x1111111111111111ull);
+  putBits(index, 0, 62, 4);
+  CHECK(!wdc::readField64(single, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64));
+  CHECK(!wdc::readField32(single, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v32));
+
+  // An index of 2^62 - 1: four times that plus four is 0 in 64 bits, which used to pass for
+  // "within the block" and read the four bytes in front of it. With pairs, 2^61 - 1 does the
+  // same; 2^63 doubles to 0.
+  putBits(index, 0, 62, 0x3FFFFFFFFFFFFFFFull);
+  CHECK(!wdc::readField64(single, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0);
+  putBits(index, 0, 62, 0x1FFFFFFFFFFFFFFFull);
+  CHECK(!wdc::readField64(pairs, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0);
+  const Info wide = info(0, 64, wdc::STORAGE_PALLET_ARRAY, 1000, 0, 2);
+  putBits(index, 0, 64, 0x8000000000000000ull);
+  CHECK(!wdc::readField64(wide, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64) && v64 == 0);
+  // In 32 bits the index is its low 32 bits, as it always was: 0 here, the first entry.
+  CHECK(wdc::readField32(wide, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v32) && v32 == 0x11111111u);
+  // 2^30 entries of four bytes would be 0 bytes in 32 bits.
+  putBits(index, 0, 64, 0x40000000ull);
+  CHECK(!wdc::readField32(wide, index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v32) && v32 == 0);
+
+  // A pallet too small for one entry, and the index bits themselves outside the record.
+  CHECK(!wdc::readField64(single, index.data(), index.size(), pallet.data(), 3, nullptr, 0, 1, v64));
+  CHECK(!wdc::readField64(info(8, 62, wdc::STORAGE_PALLET, 16), index.data(), index.size(), pallet.data(), pallet.size(), nullptr, 0, 1, v64));
 }
 
 void testRaceMask()
@@ -289,6 +422,8 @@ int main()
   testBitpacked();
   testField64();
   testRaceMaskPallet();
+  testField32();
+  testBounds();
   testRaceMask();
 
   if (failures == 0)

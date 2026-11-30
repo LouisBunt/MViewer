@@ -130,6 +130,15 @@ private:
   uint32 readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
   int32 readSignedBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
 
+  // How many bytes there are to read at a record: up to the end of the section buffer it
+  // lies in. 0 for a record that lies in none.
+  size_t recordBytes(unsigned int recordIndex) const;
+  // A field's block in the pallet data and how many bytes of it there are. Null if the field
+  // has none.
+  const unsigned char * palletBlock(unsigned int fieldIndex, size_t & bytes) const;
+  // The entry a record has in a field's common data. False if it has none.
+  bool commonValue(unsigned int recordIndex, unsigned int fieldIndex, std::uint32_t & value) const;
+
   header m_header;
   section_header * m_sectionHeader;
   std::vector<field_storage_info> m_fieldStorageInfo;
@@ -146,6 +155,16 @@ private:
   // Buffers for sections beyond section 0 (WDC3 is multi-section). m_recordOffsets points
   // directly into these, so they must outlive parsing; freed in the destructor.
   std::vector<unsigned char *> m_extraSectionData;
+
+  // The sections among them whose records were taken over, in the order of their records.
+  struct ExtraSection
+  {
+    size_t firstRecord;           // index of its first record in m_recordOffsets
+    size_t recordCount;
+    const unsigned char * data;   // its buffer, one of m_extraSectionData
+    size_t size;                  // and how many bytes that has
+  };
+  std::vector<ExtraSection> m_extraSections;
 };
 
 #endif
