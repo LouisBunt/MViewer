@@ -1142,6 +1142,20 @@ int main(int argc, char** argv)
   auto* exporters = new ExportController(win);
   const int nExporters = exporters->loadPlugins();
   trace(QString("exporters loaded: %1").arg(nExporters));
+#ifdef Q_OS_LINUX
+  // A plugin that is there but does not load -- typically the FBX exporter, when a library the
+  // FBX SDK needs is not installed -- is reported by the engine on stdout only.
+  {
+    const QStringList problems =
+      linuxplatform::pluginProblems(QCoreApplication::applicationDirPath() + "/plugins");
+    for (const QString& problem : problems) {
+      trace("  plugin NOT loaded: " + problem);
+      LOG_ERROR << "Plugin not loaded:" << problem;
+    }
+    if (!g_scripted)
+      linuxplatform::showPluginProblems(win, problems);
+  }
+#endif
 
   // The Export tab lives in the inspector; main owns the controller, so it is
   // installed here rather than in MainWindow's constructor.

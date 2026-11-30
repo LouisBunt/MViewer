@@ -15,10 +15,13 @@
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QOpenGLContext>
+#include <QPluginLoader>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
+#include <QTimer>
 #include <QWidget>
 #include <QWindow>
 
@@ -267,6 +270,56 @@ bool sessionSupported(bool scripted)
     QString::fromUtf8("Zum Ausprobieren trotzdem starten: MVIEWER_ALLOW_WAYLAND=1 mviewer"));
   box.exec();
   return false;
+}
+
+QStringList pluginProblems(const QString& folder)
+{
+  QStringList problems;
+  const QFileInfoList files =
+    QDir(folder).entryInfoList(QStringList() << QStringLiteral("*.so"), QDir::Files, QDir::Name);
+  for (const QFileInfo& fi : files) {
+    // Loaded already when the engine could load it; then this only looks it up.
+    QPluginLoader loader(fi.absoluteFilePath());
+    if (!loader.load())
+      problems << fi.fileName() + QStringLiteral(": ") + loader.errorString();
+  }
+  return problems;
+}
+
+void showPluginProblems(QWidget* parent, const QStringList& problems)
+{
+  if (problems.isEmpty())
+    return;
+
+  // Once per problem, not on every start: somebody who never exports FBX can live without it.
+  const QString all = problems.join(QLatin1Char('\n'));
+  QSettings seen(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+  if (seen.value(QStringLiteral("linux/pluginProblems")).toString() == all)
+    return;
+
+  QStringList names;
+  for (const QString& p : problems)
+    names << p.section(QLatin1Char(':'), 0, 0);
+  const bool fbx = all.contains(QLatin1String("fbx"), Qt::CaseInsensitive);
+
+  // After the main window is up, not in front of the splash screen.
+  QTimer::singleShot(1500, parent, [parent, all, names, fbx]() {
+    QMessageBox box(QMessageBox::Warning, QStringLiteral("MViewer"),
+                    QString::fromUtf8("Ein Plugin konnte nicht geladen werden: %1")
+                      .arg(names.join(QStringLiteral(", "))),
+                    QMessageBox::Ok, parent);
+    box.setInformativeText(
+      QString::fromUtf8("%1Meist fehlt dem System eine Bibliothek, die das Plugin braucht; "
+                        "ihr Name steht in den Details. Dieser Hinweis erscheint nur einmal, "
+                        "der Grund steht auch in userSettings/log.txt im Datenordner.")
+        .arg(fbx ? QString::fromUtf8("Der FBX-Export (der Weg nach Blender) steht deshalb "
+                                     "nicht zur Verfügung. ")
+                 : QString()));
+    box.setDetailedText(all);
+    box.exec();
+    QSettings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat)
+      .setValue(QStringLiteral("linux/pluginProblems"), all);
+  });
 }
 
 void linkProgramData()

@@ -42,6 +42,13 @@ void prepare(int argc, char** argv);
 // not work; the user has been told. Scripted runs and MVIEWER_ALLOW_WAYLAND go on.
 bool sessionSupported(bool scripted);
 
+// The plugins in `folder` that did not load, one "file: reason" each. The engine says so on
+// stdout only, and the format is then simply missing from the export menu.
+QStringList pluginProblems(const QString& folder);
+
+// Tells the user about them in a message box, once per set of problems.
+void showPluginProblems(QWidget* parent, const QStringList& problems);
+
 // Once QApplication exists: links the program folder's bundled data into the per-user folder.
 void linkProgramData();
 
