@@ -8,6 +8,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QSaveFile>
+#ifdef Q_OS_LINUX
+#include <QSettings>
+
+#include "LinuxPlatform.h"
+#endif
 
 #include "ExporterPlugin.h"
 #include "PluginManager.h"
@@ -94,11 +99,26 @@ QString ExportController::exportModel(WoWModel* model, int formatIndex, QWidget*
   // A cancelled dialog must not leave the previous export's report standing.
   lastReport_.clear();
 
+#ifdef Q_OS_LINUX
+  // A bare file name makes the dialog open in the working directory, and on Linux that is the
+  // program's own data folder. Start where the last export went, or in the home folder.
+  QSettings dirs(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+  const QString suggested =
+    QDir(linuxplatform::dialogFolder(dirs.value(QStringLiteral("dirs/export")).toString()))
+      .filePath(QFileInfo(model->name()).baseName());
+  // And with the extension seen to, which the Windows dialog does by itself.
+  const QString path = linuxplatform::saveFileName(
+    parent, QString::fromStdWString(f.plugin->fileSaveTitle()), suggested, f.filter);
+#else
   const QString suggested = QFileInfo(model->name()).baseName();
   const QString path = QFileDialog::getSaveFileName(
     parent, QString::fromStdWString(f.plugin->fileSaveTitle()), suggested, f.filter);
+#endif
   if (path.isEmpty())
     return QString();          // cancelled -- not an error
+#ifdef Q_OS_LINUX
+  dirs.setValue(QStringLiteral("dirs/export"), QFileInfo(path).absolutePath());
+#endif
 
   return exportTo(model, formatIndex, path);
 }

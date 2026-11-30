@@ -13,6 +13,9 @@
 #include <QThread>
 #include <QVBoxLayout>
 
+#ifdef Q_OS_LINUX
+#include "LinuxPlatform.h"
+#endif
 #include "Theme.h"
 #include "UiKit.h"
 
@@ -51,6 +54,9 @@ QPushButton* button(const QString& text, const char* variant = nullptr)
 QString SourceDialog::askForWoWFolder(QWidget* parent, const QString& tried)
 {
   QString start = tried;
+#ifdef Q_OS_LINUX
+  start = linuxplatform::dialogFolder(start);   // not the program's data folder
+#endif
   for (;;) {
     const QString picked = QFileDialog::getExistingDirectory(
       parent, QString::fromUtf8("WoW-Installationsordner wählen"), start,
@@ -312,7 +318,12 @@ void SourceDialog::updateOnlineButton()
 void SourceDialog::pickCacheDir()
 {
   const QString picked = QFileDialog::getExistingDirectory(
-    this, QString::fromUtf8("Ordner für den Online-Cache"), cacheDir_,
+    this, QString::fromUtf8("Ordner für den Online-Cache"),
+#ifdef Q_OS_LINUX
+    linuxplatform::dialogFolder(cacheDir_),     // the cache folder may not exist yet
+#else
+    cacheDir_,
+#endif
     QFileDialog::ShowDirsOnly);
   if (picked.isEmpty())
     return;

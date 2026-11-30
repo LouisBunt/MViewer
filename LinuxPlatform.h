@@ -40,6 +40,21 @@ void linkProgramData();
 // The folder the program was started from, before prepare() left it.
 QString launchDir();
 
+// The folder a file dialog starts in. The working directory is the per-user data folder, so a
+// dialog that is given nothing, or a bare file name, would open in there, among games/ and
+// userSettings/. Returns `remembered` when that folder still exists, otherwise its nearest
+// existing parent, and the home folder when nothing was remembered.
+QString dialogFolder(const QString& remembered);
+
+// QFileDialog::getSaveFileName() for a file whose type is given by `filter`, with the file
+// name extension looked after. The Windows dialog appends the extension of the chosen filter
+// to a name typed without one; Qt's own dialog, which is what runs on a desktop without a
+// Qt 5 platform theme, returns the name as typed -- and the exporters then write "figur"
+// instead of "figur.obj". The suggested name is given its extension, and a name that comes
+// back without any gets the filter's (asking first if that file already exists).
+QString saveFileName(QWidget* parent, const QString& title, const QString& suggested,
+                     const QString& filter);
+
 // A World of Warcraft installation in one of the places Wine front-ends put it (the default
 // Wine prefix, Lutris, Bottles, Steam), or an empty string. The folder is the one that holds
 // .build.info. Stands in for the fixed "C:/Program Files (x86)/World of Warcraft" that the

@@ -38,6 +38,9 @@
 #include "CharacterPanel.h"
 #include "ExportController.h"
 #include "GLHost.h"
+#ifdef Q_OS_LINUX
+#include "LinuxPlatform.h"
+#endif
 #include "MainWindow.h"
 #include "MVLinkCode.h"
 #include "SourceDialog.h"
@@ -370,8 +373,13 @@ void MenuController::takeScreenshot()
                                       : QStringLiteral("mviewer");
   const QString suggested = QDir(rememberedDir("dirs/screenshot")).filePath(base + ".png");
 
+#ifdef Q_OS_LINUX
+  const QString path = linuxplatform::saveFileName(   // adds ".png" to a name typed without
+    win_, tr("Screenshot speichern"), suggested, tr("PNG-Bild (*.png);;Alle Dateien (*)"));
+#else
   const QString path = QFileDialog::getSaveFileName(
     win_, tr("Screenshot speichern"), suggested, tr("PNG-Bild (*.png);;Alle Dateien (*)"));
+#endif
   if (path.isEmpty())
     return;
 
@@ -911,9 +919,15 @@ void MenuController::saveCharacterFile(bool equipmentOnly)
 
   const QString base = QFileInfo(m->name()).baseName();
   const QString suggested = QDir(rememberedDir("dirs/character")).filePath(base + ".chr");
+#ifdef Q_OS_LINUX
+  const QString path = linuxplatform::saveFileName(   // adds ".chr" to a name typed without
+    win_, equipmentOnly ? tr("Ausrüstung speichern") : tr("Charakter speichern"),
+    suggested, tr(kCharFilter));
+#else
   const QString path = QFileDialog::getSaveFileName(
     win_, equipmentOnly ? tr("Ausrüstung speichern") : tr("Charakter speichern"),
     suggested, tr(kCharFilter));
+#endif
   if (path.isEmpty())
     return;
 
@@ -1950,7 +1964,13 @@ void MenuController::about()
 QString MenuController::rememberedDir(const char* key) const
 {
   QSettings settings(QString::fromLatin1(kSettingsFile), QSettings::IniFormat);
+#ifdef Q_OS_LINUX
+  // Never empty on Linux: an empty folder means the working directory, which is the
+  // program's own data folder there.
+  return linuxplatform::dialogFolder(settings.value(QString::fromLatin1(key)).toString());
+#else
   return settings.value(QString::fromLatin1(key)).toString();
+#endif
 }
 
 void MenuController::rememberDir(const char* key, const QString& path)

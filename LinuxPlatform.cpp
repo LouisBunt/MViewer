@@ -9,10 +9,13 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMessageBox>
 #include <QOpenGLContext>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
 #include <QWidget>
@@ -206,6 +209,48 @@ void linkProgramData()
 QString launchDir()
 {
   return g_launchDir;
+}
+
+QString dialogFolder(const QString& remembered)
+{
+  if (remembered.isEmpty() || QDir::isRelativePath(remembered))
+    return QDir::homePath();
+  QDir dir(remembered);
+  while (!dir.exists() && dir.cdUp()) {
+  }
+  return dir.exists() && !dir.isRoot() ? dir.absolutePath() : QDir::homePath();
+}
+
+QString saveFileName(QWidget* parent, const QString& title, const QString& suggested,
+                     const QString& filter)
+{
+  // The first "*.ext" of the filter, whichever way it is written: Qt's "PNG-Bild (*.png);;..."
+  // or the exporters' "FBX files (*.fbx)|*.fbx".
+  const QRegularExpressionMatch m =
+    QRegularExpression(QStringLiteral("\\*\\.([A-Za-z0-9]+)")).match(filter);
+  const QString extension = m.hasMatch() ? QLatin1Char('.') + m.captured(1) : QString();
+
+  QString start = suggested;
+  if (!start.isEmpty() && !extension.isEmpty() && QFileInfo(start).suffix().isEmpty())
+    start += extension;
+
+  for (;;) {
+    QString path = QFileDialog::getSaveFileName(parent, title, start, filter);
+    if (path.isEmpty() || extension.isEmpty() || !QFileInfo(path).suffix().isEmpty())
+      return path;
+
+    // Typed without an extension. The dialog asked about overwriting the name as typed, not
+    // about the file that is going to be written.
+    path += extension;
+    if (!QFileInfo::exists(path)
+        || QMessageBox::question(parent, title,
+                                 QString::fromUtf8("%1 gibt es schon. Überschreiben?")
+                                   .arg(QDir::toNativeSeparators(path)),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+             == QMessageBox::Yes)
+      return path;
+    start = path;
+  }
 }
 
 QString findWoWInstall()
