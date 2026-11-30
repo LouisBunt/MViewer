@@ -62,6 +62,8 @@
 #include "TimelinePanel.h"
 #include "MainWindow.h"
 #ifdef Q_OS_LINUX
+#include <clocale>
+
 #include "LinuxPlatform.h"
 #endif
 
@@ -462,6 +464,10 @@ int main(int argc, char** argv)
   // Consequence for scripted runs: a RELATIVE --shot/--export path now lands next to the
   // executable, not in the caller's directory. Pass absolute paths there.
 #ifdef Q_OS_LINUX
+  // QApplication has just switched every locale category to the user's. Numbers in data are
+  // read and written by C functions all over the engine and the exporters, and on Windows
+  // they do so in the "C" locale -- under a German one "4.6" would be read as 4.
+  setlocale(LC_NUMERIC, "C");
   linuxplatform::linkProgramData();
 #else
   QDir::setCurrent(QCoreApplication::applicationDirPath());
