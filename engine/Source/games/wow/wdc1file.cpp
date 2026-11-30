@@ -489,7 +489,17 @@ std::vector<std::string> WDC1File::get(unsigned int recordIndex, const core::Tab
 
     for (uint i = 0; i < field->arraySize; i++)
     {
+#ifdef _WIN32
       unsigned int val = 0;
+#else
+      // The 64-bit cases below copy 8 bytes out of val. With 4 bytes of room the other half
+      // is whatever lies next on the stack -- with GCC that differs from one C library to the
+      // next, and a ChrCustomizationReq.RaceMask read that way left characters without skin
+      // on one system and not on another. Here val has the room, and the half nothing writes
+      // is zero.
+      unsigned int wide[2] = { 0, 0 };
+      unsigned int & val = wide[0];
+#endif
       if (!readFieldValue(recordIndex, field->pos, i, field->arraySize, val))
         continue;
 
