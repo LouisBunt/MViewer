@@ -80,6 +80,16 @@ namespace PrintMesh
   // fitExtent on Z: the height of a standing figure.
   float fitToHeight(Triangles&, float heightMm);
 
+  // Multiplies every coordinate by factor, about the origin, and moves nothing. The pieces of
+  // one set share a single factor (mm per model unit) so that a helmet still fits the shoulders
+  // it was modelled with: fitExtent on each piece would give every one its own scale and drop
+  // them all onto the same spot. A factor that is not a positive, finite number changes nothing.
+  void scaleUniform(Triangles&, double factor);
+
+  // Moves every vertex by offset. With scaleUniform this places a whole set on the plate in
+  // one step without disturbing the distances between its pieces.
+  void translate(Triangles&, glm::vec3 offset);
+
   // Which axis the bounds are longest along (0..2). A figure stands along Z; a sword lies
   // along X and a shield across X/Y, and for those the requested size means the long side.
   int longestAxis(const Bounds&);
