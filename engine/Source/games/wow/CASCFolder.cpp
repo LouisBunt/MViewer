@@ -838,7 +838,11 @@ bool CASCFolder::openOnlineStorage(int cascLocale)
 
 void CASCFolder::initBuildInfo()
 {
+#ifdef _WIN32
+  QString buildinfofile = m_folder + "\\..\\.build.info";
+#else
   QString buildinfofile = m_folder + "/../.build.info";
+#endif
   LOG_INFO << "buildinfofile : " << buildinfofile;
 
   QFile file(buildinfofile);
