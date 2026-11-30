@@ -282,6 +282,7 @@ void CharDetails::fillCustomizationMap()
   optionFlags_.clear();
   choiceGeosetElements_.clear();
   choiceReq_.clear();
+  choiceActsWith_.clear();
 
   const auto infos = model_->infos;
   if (infos.raceID == -1)
@@ -358,9 +359,52 @@ void CharDetails::fillCustomizationMap()
     }
 
   readRaceForRequirements(infos.raceID);
+  readRelatedChoices(infos.ChrModelID[0]);
 
   for (auto &option : choicesPerOptionMap_)
     fillCustomizationMapForOption(option.first);
+}
+
+void CharDetails::readRelatedChoices(int chrModelID)
+{
+  choiceActsWith_.clear();
+
+  // Every element of every choice of this model, with the choice it is related to (0: none).
+  auto elements = GAMEDATABASE.sqlQuery(QString(
+    "SELECT ChrCustomizationElement.ChrCustomizationChoiceID, ChrCustomizationElement.RelatedChrCustomizationChoiceID "
+    "FROM ChrCustomizationOption "
+    "JOIN ChrCustomizationChoice ON ChrCustomizationChoice.ChrCustomizationOptionID = ChrCustomizationOption.ID "
+    "JOIN ChrCustomizationElement ON ChrCustomizationElement.ChrCustomizationChoiceID = ChrCustomizationChoice.ID "
+    "WHERE ChrCustomizationOption.ChrModelID = %1").arg(chrModelID));
+  auto own = GAMEDATABASE.sqlQuery(QString(
+    "SELECT ChrCustomizationChoice.ID FROM ChrCustomizationOption "
+    "JOIN ChrCustomizationChoice ON ChrCustomizationChoice.ChrCustomizationOptionID = ChrCustomizationOption.ID "
+    "WHERE ChrCustomizationOption.ChrModelID = %1").arg(chrModelID));
+  if (!elements.valid || !own.valid)
+    return;
+
+  std::set<uint> ownChoices;
+  for (auto & c : own.values)
+    ownChoices.insert(c[0].toUInt());
+
+  // A choice is entered only if it cannot act alone and every choice it acts with is one
+  // of this model: it has no element without a related choice, and none whose related
+  // choice belongs to another model (of those nothing is known here).
+  std::set<uint> judged; // choices that act alone or with another model's choice
+  for (auto & e : elements.values)
+  {
+    const uint choice = e[0].toUInt();
+    const uint related = e[1].toUInt();
+    if (related == 0 || ownChoices.count(related) == 0)
+    {
+      judged.insert(choice);
+      choiceActsWith_.erase(choice);
+    }
+    else if (judged.count(choice) == 0)
+    {
+      choiceActsWith_[choice].push_back(related);
+    }
+  }
 }
 
 void CharDetails::readRaceForRequirements(int raceID)
@@ -401,6 +445,25 @@ void CharDetails::readRaceForRequirements(int raceID)
 }
 
 bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
+{
+  if (!meetsRequirement(chrCustomizationChoiceID))
+    return false;
+
+  // A choice all of whose elements wait for another choice does nothing unless one of those
+  // can be chosen. Three of the six horn colours of the male Tauren are for the three horn
+  // styles that are looks of creatures; with those styles left out, the colours would be
+  // offered and change nothing.
+  const auto it = choiceActsWith_.find(chrCustomizationChoiceID);
+  if (it == choiceActsWith_.end())
+    return true;
+
+  for (const uint related : it->second)
+    if (meetsRequirement(related))
+      return true;
+  return false;
+}
+
+bool CharDetails::meetsRequirement(uint chrCustomizationChoiceID) const
 {
   const auto it = choiceReq_.find(chrCustomizationChoiceID);
   if (it == choiceReq_.end())

@@ -253,7 +253,17 @@ private:
     bool unlockGated = false; // ReqAchievementID / ReqQuestID / ReqItemModifiedAppearanceID set
   };
   std::map<uint, ChoiceReq> choiceReq_;
+  bool meetsRequirement(uint chrCustomizationChoiceID) const;
+
+  // Whether a choice is offered: it meets its requirement, and if it only acts together
+  // with other choices (choiceActsWith_), one of those meets its own.
   bool isChoiceAvailable(uint chrCustomizationChoiceID) const;
+
+  // ChrCustomizationChoice::ID -> the choices of this model its elements are related to,
+  // for the choices that have no element of their own: such a choice changes nothing
+  // unless one of the related ones is chosen. Read by readRelatedChoices().
+  std::map<uint, std::vector<uint> > choiceActsWith_;
+  void readRelatedChoices(int chrModelID);
 
   // What the requirements above are checked against, read from ChrRaces for the model's
   // race by readRaceForRequirements(): the race's bit in a race mask, and whether players
