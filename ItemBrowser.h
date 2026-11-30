@@ -102,6 +102,7 @@ protected:
 
 private:
   void refresh();
+  void searchEdited();
   void refreshSets();
   void refreshItems();
   void fillRecents();
@@ -166,8 +167,10 @@ private:
   QElapsedTimer sinceTriggered_;
 
   QString settingsPath_;
+  QString searched_;                  // the text the list currently answers
   Mode mode_ = Sets;
   bool ready_ = false;
+  bool typed_ = false;                // this refresh answers the search box, not a filter or a mode
   bool wardrobe_ = false;             // the cache has the TransmogSet tables
 };
 
