@@ -207,6 +207,37 @@ void CharDetails::reset(WoWModel * model)
     model_->refresh(); // single refresh for the whole default set (was ~45)
 }
 
+void CharDetails::chooseForOptionsWithoutChoice()
+{
+  if (!model_)
+    return;
+
+  // Snapshot the options first, as randomise() does: set() can modify choicesPerOptionMap_.
+  const std::vector<std::pair<uint, std::vector<uint> > > opts(choicesPerOptionMap_.begin(), choicesPerOptionMap_.end());
+
+  bool changed = false;
+  batchUpdate_ = true;
+  for (const auto & c : opts)
+  {
+    if (get(c.first) != 0)
+      continue;
+
+    for (const uint choiceID : c.second)
+    {
+      if (isChoiceAvailable(choiceID))
+      {
+        set(c.first, choiceID);
+        changed = true;
+        break;
+      }
+    }
+  }
+  batchUpdate_ = false;
+
+  if (changed)
+    model_->refresh();
+}
+
 void CharDetails::randomise()
 {
   // Pick a random AVAILABLE choice for every customization option. isChoiceAvailable

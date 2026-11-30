@@ -169,8 +169,20 @@ public:
   // changing it, whoever shows choice lists has to ask getCustomizationChoices() again for
   // every option; after switching it off, an option whose current choice (get()) is such a
   // look keeps it, and keeps it in its list, until another one is set().
+  //
+  // After switching it ON, call chooseForOptionsWithoutChoice() on every character that is
+  // loaded. The eye shape (on the Nightborne the eye colour style) has nothing but such
+  // looks, so a character loaded with the switch off has no choice for it. The option then
+  // appears in the lists without one, and the fourteen eye colours that act through it
+  // change nothing until it has one. A character loaded with the switch on gets that
+  // choice from reset().
   static void setShowCreatureLooks(bool show);
   static bool showCreatureLooks();
+
+  // Gives every option that has no choice (get() == 0) the first choice it is offered, the
+  // one reset() would have given it; options that have a choice keep it. Sends
+  // CHOICE_LIST_CHANGED for each option it sets and refreshes the model once.
+  void chooseForOptionsWithoutChoice();
 
   // True while reset()/randomise() are applying a choice to every option in one
   // pass. Listeners (e.g. CharControl) must NOT trigger a full model refresh per
