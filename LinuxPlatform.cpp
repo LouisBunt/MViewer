@@ -173,6 +173,10 @@ void prepare(int argc, char** argv)
   absolutizeArguments(argc, argv);
 
   const QString dir = userDataDir();
+  // A relative MVIEWER_DATA_HOME was relative to the folder the program was started from. A
+  // restart from the menu starts in the data folder, so hand the absolute path on.
+  if (qEnvironmentVariableIsSet("MVIEWER_DATA_HOME"))
+    qputenv("MVIEWER_DATA_HOME", QFile::encodeName(dir));
   if (!QDir().mkpath(dir) || !QDir::setCurrent(dir))
     std::fprintf(stderr, "MViewer: cannot use %s as the data folder; staying in %s\n",
                  qPrintable(dir), qPrintable(g_launchDir));
