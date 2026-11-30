@@ -36,6 +36,9 @@
 #    endif
 #else
 #    define _MEMORYUTILS_API_
+#    ifndef __cdecl
+#        define __cdecl // a calling convention only MSVC names
+#    endif
 #endif
 
 namespace core

@@ -515,7 +515,8 @@ void FBXHeaders::createAnimation(WoWModel * l_model, FbxScene *& l_scene, QStrin
   FbxTime startT, endT;
   startT.SetSecondDouble(0.0);
   endT.SetSecondDouble(length / 1000.0);
-  anim_stack->SetLocalTimeSpan(FbxTimeSpan(startT, endT));
+  FbxTimeSpan localSpan(startT, endT); // a named object: the parameter is a non-const reference
+  anim_stack->SetLocalTimeSpan(localSpan);
 
   // Frame sample times in ms: 0, dt, 2dt, ... and always a final key exactly at length so the
   // last pose and the clip duration are exact.

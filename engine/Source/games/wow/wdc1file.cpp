@@ -8,6 +8,7 @@
 
 #include <bitset>
 #include <cstdint>
+#include <cstring> // memcpy
 
 #include "WoWDatabase.h"
 

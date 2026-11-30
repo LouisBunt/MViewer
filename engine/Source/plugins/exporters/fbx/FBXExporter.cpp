@@ -67,6 +67,20 @@
 // Beginning of implementation
 //--------------------------------------------------------------------
 
+#ifndef _WIN32
+// Two names from the Microsoft C runtime that the code below uses.
+static int _wremove(const wchar_t * path)
+{
+  return QFile::remove(QString::fromWCharArray(path)) ? 0 : -1;
+}
+
+static char * _itoa(int value, char * buffer, int /* radix: always 10 here */)
+{
+  std::sprintf(buffer, "%d", value);
+  return buffer;
+}
+#endif
+
 // Machine-parseable progress line on stdout, drained by the parent process' monitor (see the
 // out-of-process export). fflush so the parent sees each line promptly (redirected stdout is
 // block-buffered). Harmless when stdout isn't redirected (in-process / no console).

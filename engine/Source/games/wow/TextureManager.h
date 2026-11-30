@@ -2,7 +2,7 @@
 #define TEXTUREMANAGER_H
 
 #include <vector>
-#include "Gl/glew.h"
+#include "GL/glew.h"
 
 #include "manager.h"
 

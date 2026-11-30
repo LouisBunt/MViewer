@@ -126,7 +126,7 @@ public:
   {
     for (size_t i=0; i<50; i++) {
       if(items.find((const unsigned int)i) != items.end()) {
-        del((GLuint)i);
+        del((unsigned int)i); // GLuint, without needing the GL headers here
       }
     }
     
