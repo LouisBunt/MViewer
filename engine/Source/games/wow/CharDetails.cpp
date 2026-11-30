@@ -51,6 +51,11 @@ void CharDetails::save(QXmlStreamWriter & stream)
 
   for (auto & opt : currentCustomization_)
   {
+    // An option without a choice is not part of a look. (Files written while set() still
+    // left such entries behind have them with the value 0.)
+    if (opt.second == 0)
+      continue;
+
     stream.writeStartElement("customization");
     stream.writeAttribute("id", QString::number(opt.first));
     stream.writeAttribute("value", QString::number(opt.second));
@@ -105,7 +110,11 @@ void CharDetails::load(QString & f)
     if (reader.isStartElement())
     {
       if (reader.name() == "customization")
-        set(reader.attributes().value("id").toString().toUInt(), reader.attributes().value("value").toString().toUInt());
+      {
+        const uint choice = reader.attributes().value("value").toString().toUInt();
+        if (choice != 0) // 0: the option had no choice when the look was saved
+          set(reader.attributes().value("id").toString().toUInt(), choice);
+      }
 
       if (reader.name() == "eyeGlowType")
         eyeGlowType = (EyeGlowTypes)reader.attributes().value("value").toString().toUInt();
@@ -566,7 +575,13 @@ void CharDetails::set(uint chrCustomizationOptionID, uint chrCustomizationChoice
   {
     if(option != -1)
     {
-      relatedChoiceId = currentCustomization_[option];
+      // Read, not operator[]: that would give the parent option a choice 0 it does not have,
+      // and save() would write it. A parent without a choice (the eye shape on a player
+      // race, whose choices are all looks of creatures) gates nothing; asking for elements
+      // related to "0" would fetch this choice's direct elements a second time.
+      relatedChoiceId = get(option);
+      if (relatedChoiceId == 0)
+        continue;
 
       // query related ChrCustomizationElements
       query = QString("SELECT ChrCustomizationGeosetID, ChrCustomizationSkinnedModelID, ChrCustomizationMaterialID, "
