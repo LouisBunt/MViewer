@@ -10,7 +10,7 @@ users: `LIESMICH-LINUX.txt`.
 
 - Configure and build from scratch in an empty folder, `-j2`, one CMake call for engine,
   five plugins (FBX included, with Autodesk's SDK), application and tests. No errors.
-- The five tests pass (`ctest`).
+- The five tests pass (`ctest`). A sixth, `wdc_fields`, came with the race mask change below.
 - Online mode from an existing download cache: the program starts, loads a character
   (file id 917116, orc male) with two items put on, renders it textured, `--shot` writes
   the picture. The whole window was looked at in a second, interactive start.
@@ -42,8 +42,6 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
   ends with 0, as before.
 - Weapons are drawn in the hand: `WoWModel::bSheathe` starts as false outside Windows. On
   Windows the flag is still read uninitialised.
-- The race mask of a customisation choice has its upper half zeroed outside Windows
-  (`wdc*file.cpp`). On Windows the upper half is still whatever the stack held.
 - Frame buffer objects stay on for Intel graphics.
 - Numbers are parsed and printed in the `C` locale, whatever the user's locale is.
 
@@ -88,8 +86,9 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
 - `THIRD-PARTY-NOTICES.txt` in the installed tree is worded for the Windows package.
 - `log.txt` holds many `SQL error: table ... already exists` and customisation `ERROR`
   lines on every start. They come from the engine and were there before the port.
-- The race mask is still read with the wrong width; see "Different from Windows". The real
-  fix (read the pair of 32-bit values, rewrite `isChoiceAvailable`) is for both platforms.
+- `wowdb.sqlite` is not the same from one build of the database to the next: `ChrClasses.ID`
+  carries arbitrary bytes above its lowest one, and a few `Mount` names come out differently.
+  Seen while comparing databases for the race mask change; same code on Windows.
 - Uninitialised values were looked for only by filling the heap with different bytes
   (`MALLOC_PERTURB_`) and comparing the exports. Values on the stack are not covered.
 
@@ -97,9 +96,10 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
 
 Every change is inside `#ifdef _WIN32` / `Q_OS_LINUX` / `if(WIN32)` or its `else`, or does
 not change what MSVC compiles (a forward slash in an include, a header's letter case, a
-missing standard include, an equal type). Two exceptions change files that Windows also
-uses: `resources/icons/swords.svg` (arc flags written out, same geometry) and the Blender
-add-on (one more place to look, only when `LOCALAPPDATA` is not set).
+missing standard include, an equal type). Three exceptions change what Windows also uses:
+`resources/icons/swords.svg` (arc flags written out, same geometry), the Blender add-on (one
+more place to look, only when `LOCALAPPDATA` is not set), and the race mask of a
+customisation choice, described in the next section.
 
 Build files:
 `.gitignore`, `CMakeLists.txt`, `engine/CMakeLists.txt`, `engine/cmake/common.cmake`,
@@ -132,6 +132,36 @@ New files, not part of the Windows build:
 `LinuxPlatform.cpp`, `LinuxPlatform.h`, `cmake/linux.cmake`, `cmake/linux-package.cmake`,
 `engine/cmake/linux.cmake`, `engine/Source/core/TgaWriter.h`, `resources/linux/mviewer.desktop`,
 `.github/workflows/linux-build.yml`, and this folder.
+
+## The race mask: one implementation for both platforms
+
+Added after the closing run. `ChrCustomizationReq.RaceMasks` decides with the class mask
+which customisation choices a character is offered. It was read as half a number from the
+wrong place in the table, and its other half came from the stack; the port had only made
+that half zero outside Windows. Now:
+
+- A column declared `int64` or `uint64` is read at its full width by all three readers
+  (`wdcfield.h`, `wdc1file.cpp`, `wdc2file.cpp`, `wdc3file.cpp`); no `#ifdef` is left there.
+  Columns of any other type go through the same code as before. In the bundled definitions
+  such columns are `ChrCustomizationReq.RaceMasks` (12.0), `ChrCustomizationReq.RaceMask`
+  (10.1) and `ItemSparse.AllowableRace` (9.2, 10.0, 10.1).
+- A race's bit in a mask comes from `ChrRaces.PlayableRaceBit`, not from its id
+  (`RaceMask.h`, `CharDetails.cpp`). The definitions for 12.0 gain that column, two more of
+  `ChrRaces` and `ChrCustomizationReq.ReqType`; the database cache is rebuilt once
+  (schema 14).
+- Choices whose requirement lacks flag 1 in `ReqType` are no longer offered on a race that
+  players can be. Those are looks of creatures on a player model: "Primalist" eye colours,
+  the eye shapes "Slit/Star/Glow", 19 of the orc's 35 skin colours, "Skardyn" on the
+  Earthen. What the flag means is read off the data, not documented; one `if` in
+  `CharDetails::isChoiceAvailable` decides it.
+
+Run on Linux against build 12.1.5.70961: all 1117 masks equal an independent reading of the
+table file; 23 characters and two in Demon Hunter mode keep their skin and every default
+choice but the eye shape, which no longer has one, and their pictures are the same as
+before (the Dark Iron dwarf's except for the sparks in his beard, which differ between any
+two runs). The new test `wdc_fields` needs no game data. Not compiled with MSVC; on Windows
+the offered choices change in ways that could not be compared here, because what the stack
+held there is not known.
 
 ## For the merge
 
