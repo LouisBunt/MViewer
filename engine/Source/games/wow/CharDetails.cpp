@@ -780,9 +780,15 @@ std::vector<uint> CharDetails::getCustomizationChoices(const uint chrCustomizati
 
   // Only expose choices whose requirements are met for this character, so the
   // dropdown hides Demon-Hunter-only choices on a non-DH (matches Wowhead).
+  //
+  // The choice the option has is listed in any case, at its place in the game's order. A
+  // saved look or an imported character can carry one that would not be offered (set()
+  // does not ask): a look of a creature, a collectible one. A list without it made the
+  // panel show its first entry as the current choice while the model wore another.
+  const uint current = get(chrCustomizationOptionID);
   std::vector<uint> available;
   for (const uint choiceID : choicesPerOptionMap_.at(chrCustomizationOptionID))
-    if (isChoiceAvailable(choiceID))
+    if (choiceID == current || isChoiceAvailable(choiceID))
       available.push_back(choiceID);
 
   return available;

@@ -142,6 +142,10 @@ public:
   // accessors to customization
   uint get(uint chrCustomizationOptionID) const;
   void set(uint chrCustomizationOptionID, uint chrCustomizationChoiceID);
+  // The choices to offer for an option, in the game's order: those this character can have,
+  // and the option's current choice (get()) even if it is not one of them. set() takes any
+  // choice, so a look or an import may have set one that is not offered; it stays in the
+  // list until another one is set.
   std::vector<uint> getCustomizationChoices(const uint chrCustomizationOptionID);
 
   // True if chrCustomizationOptionID is one of THIS model's customization options
@@ -163,8 +167,8 @@ public:
   // getCustomizationChoices(), reset() and randomise() take into account from the next call
   // on, and nothing else: no choice is set or taken back and no event is sent. After
   // changing it, whoever shows choice lists has to ask getCustomizationChoices() again for
-  // every option; after switching it off, an option whose current choice (get()) is no
-  // longer in that list keeps showing that look until another one is set().
+  // every option; after switching it off, an option whose current choice (get()) is such a
+  // look keeps it, and keeps it in its list, until another one is set().
   static void setShowCreatureLooks(bool show);
   static bool showCreatureLooks();
 
