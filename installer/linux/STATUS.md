@@ -151,6 +151,11 @@ that half zero outside Windows. Now:
   the eye shapes "Slit/Star/Glow", 19 of the orc's 35 skin colours, "Skardyn" on the
   Earthen. What the flag means is read off the data, not documented; one `if` in
   `CharDetails::isChoiceAvailable` decides it.
+- `CharDetails::setShowCreatureLooks(true)` offers them again, for all characters at once.
+  It is off when the program starts, and nothing in the application calls it yet. With it
+  on, the orc male is offered 34 skin colours instead of 15, 36 eye colours instead of 16
+  and the three eye shapes; over the 25 characters of the run below, 4213 choices instead
+  of 3671, the ones offered without it among them in the same order.
 
 Run on Linux against build 12.1.5.70961: all 1117 masks equal an independent reading of the
 table file; 23 characters and two in Demon Hunter mode keep their skin and every default

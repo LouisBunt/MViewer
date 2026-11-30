@@ -154,6 +154,20 @@ public:
   void setDemonHunterMode(bool val);
   bool isDemonHunter() const { return isDemonHunter_; }
 
+  // Looks the game keeps for creatures that use a player model: 19 of the orc's 35 skin
+  // colours, the "Primalist" eye colours, the eye shapes "Slit/Star/Glow", "Skardyn" hair on
+  // the Earthen (see isChoiceAvailable). On a race that players can be they are left out
+  // unless this is switched on. Off by default.
+  //
+  // One switch for the whole program, not per character. It changes what
+  // getCustomizationChoices(), reset() and randomise() take into account from the next call
+  // on, and nothing else: no choice is set or taken back and no event is sent. After
+  // changing it, whoever shows choice lists has to ask getCustomizationChoices() again for
+  // every option; after switching it off, an option whose current choice (get()) is no
+  // longer in that list keeps showing that look until another one is set().
+  static void setShowCreatureLooks(bool show);
+  static bool showCreatureLooks();
+
   // True while reset()/randomise() are applying a choice to every option in one
   // pass. Listeners (e.g. CharControl) must NOT trigger a full model refresh per
   // CHOICE_LIST_CHANGED during a batch -- the batch refreshes once at the end.
@@ -264,6 +278,8 @@ private:
   bool batchUpdate_ = false;
   std::map<uint, CustomizationElements> customizationElementsPerOption_; // keep track of current elements applied for a given option
   std::vector<std::pair<uint, std::pair<uint, uint> > > models_; // vector < pair < GameFileId, pair <GeosetType, GeosetID> > >
+
+  static bool SHOW_CREATURE_LOOKS_; // setShowCreatureLooks()
 
   static std::multimap<uint, int> LINKED_OPTIONS_MAP_; // multimap < child ChrCustomizationOption::ID, parent ChrCustomizationOption::ID>
                                                        // (ie, <markings color, markings> or <tattoo color, tattoo>)

@@ -25,6 +25,18 @@ std::multimap<uint, int> CharDetails::LINKED_OPTIONS_MAP_ = {
   {730, 728} // veins color linked to veins for BE female
 };
 
+bool CharDetails::SHOW_CREATURE_LOOKS_ = false;
+
+void CharDetails::setShowCreatureLooks(bool show)
+{
+  SHOW_CREATURE_LOOKS_ = show;
+}
+
+bool CharDetails::showCreatureLooks()
+{
+  return SHOW_CREATURE_LOOKS_;
+}
+
 CharDetails::CharDetails():
 eyeGlowType(EGT_NONE), showUnderwear(true), showEars(true), showHair(true),
 showFacialHair(true), showFeet(true), autoHideGeosetsForHeadItems(true), 
@@ -406,7 +418,7 @@ bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
   //
   // The tables do not say what the bits of ReqType mean; this reading rests on which rows
   // carry which value in build 12.1.5.
-  if (!req.forPlayers && playerRace_)
+  if (!req.forPlayers && playerRace_ && !SHOW_CREATURE_LOOKS_)
     return false;
 
   // 3. Race gating: RaceMasks lists the races a choice is for (RaceMask.h). On the models
