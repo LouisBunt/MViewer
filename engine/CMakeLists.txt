@@ -50,7 +50,9 @@ if(DEFINED BUILDNUMBER)
 endif()
 
 # add external libraries compilation
+if(WIN32) # not used on Linux, see cmake/linux.cmake
 add_subdirectory(ThirdParty/CxImage)
+endif()
 
 # CascLib asks for CMake 3.2, and CMake 4 no longer accepts anything below 3.5. Raising the floor
 # here leaves the vendored CMakeLists untouched; CMake 3 ignores the variable.
@@ -67,8 +69,14 @@ set(CASC_BUILD_SHARED_LIB OFF CACHE BOOL "Do not build the CASC shared lib" FORC
 set(CASC_BUILD_TESTS OFF CACHE BOOL "Do not build CASC tests" FORCE)
 set(CASC_BUILD_STATIC_LIB ON CACHE BOOL "Force Static library building" FORCE)
 set(CASCLIB_INSTALL_LOCATION ${CMAKE_BINARY_DIR}/casclib)
+if(WIN32)
 set(CMAKE_INSTALL_PREFIX ${CASCLIB_INSTALL_LOCATION})
 add_subdirectory(ThirdParty/casclib)
+else()
+# On Linux the install prefix is the user's, and CascLib's own install rules (the static
+# library, its headers, a CMake package) stay out of it.
+add_subdirectory(ThirdParty/casclib EXCLUDE_FROM_ALL)
+endif()
 set_property(TARGET casc_static PROPERTY FOLDER "ThirdParty libraries")
 
 # configure StormLib (legacy MoPaQ archives, for old Vanilla/TBC/WotLK clients) -- mirrors the

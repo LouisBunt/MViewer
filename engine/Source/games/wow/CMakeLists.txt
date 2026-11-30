@@ -122,7 +122,12 @@ set(NAME wow)
 add_library(${NAME} SHARED ${src} ${headers})
 set_property(TARGET ${NAME} PROPERTY FOLDER "libraries")
 
+if(WIN32)
 target_link_libraries(${NAME} Qt5::Core Qt5::Network Qt5::Xml Qt5::Gui ${extralibs} glu32)
+else()
+# GLU comes with ${extralibs} (use_glew in cmake/linux.cmake).
+target_link_libraries(${NAME} Qt5::Core Qt5::Network Qt5::Xml Qt5::Gui ${extralibs})
+endif()
 add_dependencies(${NAME} casc_static storm)
 
 set(BIN_DIR "${CMAKE_SOURCE_DIR}/bin/")
