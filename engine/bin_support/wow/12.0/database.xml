@@ -121,10 +121,13 @@
          that one number (wdcfield.h); int64 and not uint64, because SQLite keeps a signed
          64-bit number exactly and turns a larger unsigned one into a float. "All races" is
          therefore -1. Which bit a race has: ChrRaces.PlayableRaceBit.
+         Up to 12.0.1 (layout EFC66872) the field is called RaceMask and is one 64-bit
+         number at index 0; formerName lets the position be found there as well, and the
+         same int64 column reads it.
          ReqType is a set of flags; rows without 0x1 are looks of creatures
          (CharDetails::isChoiceAvailable). -->
     <field type="int32" name="ID" primary="yes" />
-    <field type="int64" name="RaceMasks" pos="8" />
+    <field type="int64" name="RaceMasks" formerName="RaceMask" pos="8" />
     <field type="int32" name="ReqType" pos="1" />
     <field type="int32" name="ClassMask" pos="2" />
     <!-- Unlock gates (CA154412 record positions): a choice with any of these set is a
