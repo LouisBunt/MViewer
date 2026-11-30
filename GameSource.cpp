@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QThread>
 #include <QTimer>
@@ -149,7 +150,14 @@ QString localeLabel(const QString& code) { return labelFor(dataLocales(), code);
 
 QString defaultCacheDir()
 {
+#ifdef Q_OS_LINUX
+  // The program folder is read-only once installed. Several hundred megabytes that can be
+  // downloaded again belong in the per-user cache folder (XDG_CACHE_HOME, normally ~/.cache).
+  return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+         + QStringLiteral("/MViewer/cdn-cache");
+#else
   return QCoreApplication::applicationDirPath() + QStringLiteral("/cdn-cache");
+#endif
 }
 
 bool looksLikeWoWInstall(const QString& folder)

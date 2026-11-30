@@ -1,0 +1,244 @@
+#include "LinuxPlatform.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+// GLEW's header has to come before any other that declares OpenGL, and Qt's do.
+#include "video.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QOpenGLContext>
+#include <QPointer>
+#include <QStandardPaths>
+#include <QSurfaceFormat>
+#include <QWidget>
+#include <QWindow>
+
+namespace {
+
+QString g_launchDir;
+
+// --- command line -----------------------------------------------------------------------------
+
+bool isRelativePath(const QString& p)
+{
+  return !p.isEmpty() && QDir::isRelativePath(p);
+}
+
+char* absoluteArg(const QString& path)
+{
+  // Lives as long as the process, like the argv it replaces an entry of.
+  return strdup(QFile::encodeName(QDir::cleanPath(QDir(g_launchDir).absoluteFilePath(path))).constData());
+}
+
+// The program resolves every path against its working directory, and that is about to become
+// the per-user folder. A relative path typed in a shell means the shell's folder.
+void absolutizeArguments(int argc, char** argv)
+{
+  // The install folder: the first argument, when it is not an option and names a folder.
+  if (argc > 1) {
+    const QString first = QFile::decodeName(argv[1]);
+    if (!first.startsWith("--") && isRelativePath(first)
+        && QFileInfo(QDir(g_launchDir).absoluteFilePath(first)).isDir())
+      argv[1] = absoluteArg(first);
+  }
+
+  for (int i = 1; i < argc - 1; ++i) {
+    const QString arg = QFile::decodeName(argv[i]);
+    const QString value = QFile::decodeName(argv[i + 1]);
+    if (arg == "--shot" || arg == "--cache") {
+      if (isRelativePath(value) && !value.startsWith("--"))
+        argv[i + 1] = absoluteArg(value);
+    } else if (arg == "--export") {                       // "<format>,<path>"
+      const int comma = value.indexOf(',');
+      if (comma > 0 && isRelativePath(value.mid(comma + 1))) {
+        const QByteArray joined = QFile::encodeName(value.left(comma + 1))
+                                  + QByteArray(absoluteArg(value.mid(comma + 1)));
+        argv[i + 1] = strdup(joined.constData());
+      }
+    }
+  }
+}
+
+// --- the per-user folder ----------------------------------------------------------------------
+
+QString userDataDir()
+{
+  const QString fromEnv = QFile::decodeName(qgetenv("MVIEWER_DATA_HOME"));
+  if (!fromEnv.isEmpty())
+    return QDir::cleanPath(QDir(g_launchDir).absoluteFilePath(fromEnv));
+  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/MViewer";
+}
+
+// One bundled file: a link in the per-user folder that points at it. A link left by another
+// installation (or by this one before it moved) is repointed; anything that is not a link was
+// put there by the user and stays.
+void linkFile(const QString& source, const QString& target)
+{
+  const QFileInfo t(target);
+  if (t.isSymLink()) {
+    if (QFileInfo(t.symLinkTarget()) == QFileInfo(source) && t.exists())
+      return;
+    QFile::remove(target);
+  } else if (t.exists()) {
+    return;
+  }
+  if (!QFile::link(source, target))
+    std::fprintf(stderr, "MViewer: could not link %s -> %s\n",
+                 qPrintable(target), qPrintable(source));
+}
+
+// A bundled folder: real folders with links to the files. Linking the folder itself would not
+// do -- the listfile is opened as "games/wow/<version>/../../../listfile.csv", and ".." out of
+// a linked folder leads to the program folder rather than back here.
+void linkTree(const QString& source, const QString& target)
+{
+  if (!QDir().mkpath(target))
+    return;
+
+  // Links whose file is gone: the data definitions of a version that is no longer bundled.
+  const QFileInfoList present = QDir(target).entryInfoList(
+    QDir::Files | QDir::Dirs | QDir::System | QDir::Hidden | QDir::NoDotAndDotDot);
+  for (const QFileInfo& fi : present)
+    if (fi.isSymLink() && !fi.exists())
+      QFile::remove(fi.absoluteFilePath());
+
+  const QFileInfoList entries =
+    QDir(source).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+  for (const QFileInfo& fi : entries) {
+    // canonicalFilePath: in a build tree the program folder itself holds links into the
+    // source tree, and a link to a link breaks when the build tree goes away first.
+    const QString real = fi.canonicalFilePath();
+    if (real.isEmpty())
+      continue;
+    if (fi.isDir())
+      linkTree(real, target + "/" + fi.fileName());
+    else
+      linkFile(real, target + "/" + fi.fileName());
+  }
+}
+
+// --- OpenGL -----------------------------------------------------------------------------------
+
+QOpenGLContext* g_context = nullptr;
+QPointer<QWindow> g_surface;
+
+void makeContextCurrent()
+{
+  if (g_context && g_surface)
+    g_context->makeCurrent(g_surface);
+}
+
+void swapContextBuffers()
+{
+  if (g_context && g_surface)
+    g_context->swapBuffers(g_surface);
+}
+
+}  // namespace
+
+namespace linuxplatform {
+
+void prepare(int argc, char** argv)
+{
+  // X11, see the header. Only chosen when there is an X server to talk to; an explicit
+  // platform that is not Wayland (offscreen, vnc, ...) is left alone.
+  const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
+  if (!qEnvironmentVariableIsSet("MVIEWER_ALLOW_WAYLAND") && !qEnvironmentVariableIsEmpty("DISPLAY")
+      && (platform.isEmpty() || platform.contains("wayland")))
+    qputenv("QT_QPA_PLATFORM", "xcb");
+
+  // The program scales its own measures from the screen's logical DPI (--ui-scale pins it) and
+  // reads the viewport back in widget pixels. A device pixel ratio other than 1 -- which desktop
+  // sessions switch on through these variables -- would make it draw into a corner of the frame.
+  qputenv("QT_AUTO_SCREEN_SCALE_FACTOR", "0");
+  qputenv("QT_ENABLE_HIGHDPI_SCALING", "0");
+  qunsetenv("QT_SCALE_FACTOR");
+  qunsetenv("QT_SCREEN_SCALE_FACTORS");
+
+  // The format of every window and of the viewport's context: the engine draws with the fixed
+  // function pipeline (a compatibility context, which is what a request without a version and
+  // profile gets), into a double-buffered surface with depth and stencil. The X visual is
+  // chosen when a window is created, so this has to be in place before the first one.
+  QSurfaceFormat format;
+  format.setRenderableType(QSurfaceFormat::OpenGL);
+  format.setDepthBufferSize(24);
+  format.setStencilBufferSize(8);
+  format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+  format.setSwapInterval(1);
+  QSurfaceFormat::setDefaultFormat(format);
+
+  g_launchDir = QDir::currentPath();
+  absolutizeArguments(argc, argv);
+
+  const QString dir = userDataDir();
+  if (!QDir().mkpath(dir) || !QDir::setCurrent(dir))
+    std::fprintf(stderr, "MViewer: cannot use %s as the data folder; staying in %s\n",
+                 qPrintable(dir), qPrintable(g_launchDir));
+}
+
+void linkProgramData()
+{
+  const QString program = QCoreApplication::applicationDirPath();
+  const QString user = QDir::currentPath();
+  if (QFileInfo(program) == QFileInfo(user))
+    return;                                   // MVIEWER_DATA_HOME names the program folder
+
+  for (const char* tree : { "games", "dbd" })
+    if (QFileInfo(program + "/" + tree).isDir())
+      linkTree(program + "/" + tree, user + "/" + tree);
+
+  for (const char* file : { "extraEncryptionKeys.csv", "listfile.csv" }) {
+    const QFileInfo fi(program + "/" + file);
+    if (fi.exists())
+      linkFile(fi.canonicalFilePath(), user + "/" + file);
+    else if (QFileInfo(user + "/" + file).isSymLink() && !QFileInfo::exists(user + "/" + file))
+      QFile::remove(user + "/" + file);       // a link to a bundled file that is gone
+  }
+}
+
+QString launchDir()
+{
+  return g_launchDir;
+}
+
+bool createGLContext(QWidget* host, QString* error)
+{
+  auto fail = [error](const QString& what) {
+    if (error)
+      *error = what;
+    return false;
+  };
+
+  host->winId();                              // the native window, if it does not exist yet
+  QWindow* window = host->windowHandle();
+  if (!window || !window->supportsOpenGL())
+    return fail(QStringLiteral("the Qt platform plugin \"%1\" gives the viewport no OpenGL surface")
+                  .arg(QGuiApplication::platformName()));
+
+  if (!g_context) {
+    g_context = new QOpenGLContext(qApp);
+    g_context->setFormat(window->requestedFormat());
+    if (!g_context->create()) {
+      delete g_context;
+      g_context = nullptr;
+      return fail(QStringLiteral("no OpenGL context could be created (is a GL driver installed?)"));
+    }
+  }
+
+  g_surface = window;
+  if (!g_context->makeCurrent(window))
+    return fail(QStringLiteral("the OpenGL context could not be made current on the viewport"));
+
+  video.makeCurrentHook = &makeContextCurrent;
+  video.swapBuffersHook = &swapContextBuffers;
+  return true;
+}
+
+}  // namespace linuxplatform

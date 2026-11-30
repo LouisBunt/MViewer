@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -48,7 +49,12 @@ int ExportController::loadPlugins()
 {
   formats_.clear();
 
+#ifdef Q_OS_LINUX
+  // The working directory is the per-user data folder there; the plugins stay with the program.
+  PLUGINMANAGER.init((QCoreApplication::applicationDirPath() + "/plugins").toStdString());
+#else
   PLUGINMANAGER.init("./plugins");
+#endif
 
   for (auto it = PLUGINMANAGER.begin(); it != PLUGINMANAGER.end(); ++it) {
     auto* exporter = dynamic_cast<ExporterPlugin*>(*it);

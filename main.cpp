@@ -61,6 +61,9 @@
 #include "SourceDialog.h"
 #include "TimelinePanel.h"
 #include "MainWindow.h"
+#ifdef Q_OS_LINUX
+#include "LinuxPlatform.h"
+#endif
 
 #include "Game.h"
 #include "GameFile.h"
@@ -432,6 +435,11 @@ static bool markAsCharacter(WoWModel* m)
 
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_LINUX
+  // Before the first trace line: it is written relative to the working directory, which on
+  // Linux is a per-user folder rather than the program's (LinuxPlatform.h).
+  linuxplatform::prepare(argc, argv);
+#endif
   trace(QString("main entered -- %1 %2").arg(WMV_APP_NAME).arg(WMV_QT_VERSION));
   QApplication app(argc, argv);
 
@@ -444,7 +452,11 @@ int main(int argc, char** argv)
   //
   // Consequence for scripted runs: a RELATIVE --shot/--export path now lands next to the
   // executable, not in the caller's directory. Pass absolute paths there.
+#ifdef Q_OS_LINUX
+  linuxplatform::linkProgramData();
+#else
   QDir::setCurrent(QCoreApplication::applicationDirPath());
+#endif
 
   // Nothing in the Qt front-end ever registered a log sink, so every LOG_INFO/LOG_ERROR from
   // core.dll, wow.dll and the exporter plugins went nowhere -- while dialogs told the user to
@@ -813,6 +825,21 @@ int main(int argc, char** argv)
   // that is NOT wrong. Someone who installed into C:\Program Files would go looking for a
   // corrupt install for hours. Test first and say what actually happened.
   {
+#ifdef Q_OS_LINUX
+    // On Linux all of this lives in the per-user data folder, the working directory.
+    QFile probe(QDir::currentPath() + "/.write-test");
+    if (!probe.open(QIODevice::WriteOnly)) {
+      return fatalStart(splash, win,
+        QObject::tr("In den Datenordner kann nicht geschrieben werden.\n\n"
+                    "MViewer legt dort seinen Datenbank-Cache (rund 80 MB), die Einstellungen "
+                    "und das Protokoll ab. Der Ordner ist normalerweise "
+                    "»~/.local/share/MViewer«; die Umgebungsvariable MVIEWER_DATA_HOME "
+                    "legt einen anderen fest."),
+        QDir::currentPath());
+    }
+    probe.close();
+    probe.remove();
+#else
     QFile probe(QCoreApplication::applicationDirPath() + "/.write-test");
     const bool writable = probe.open(QIODevice::WriteOnly);
     probe.close();
@@ -829,6 +856,7 @@ int main(int argc, char** argv)
                     "vorgeschlagenen Benutzerordner."),
         QCoreApplication::applicationDirPath());
     }
+#endif
   }
 
   // Without the database every character draws as untextured geosets and every equip is a

@@ -1,0 +1,50 @@
+#ifndef LINUXPLATFORM_H
+#define LINUXPLATFORM_H
+
+// What the program needs from the platform that Windows gives it differently. Compiled on
+// Linux only; main.cpp, GLHost.cpp and the CMake build branch here.
+//
+// Folders. On Windows everything lives next to the executable: the bundled data (games/, dbd/,
+// the listfile, plugins/) and what the program writes (userSettings/, wowdb.sqlite, the log).
+// All of it is opened relative to the working directory, which main() pins to that folder.
+// An installed program's folder is read-only on Linux, so the working directory is a per-user
+// one instead:
+//
+//   $XDG_DATA_HOME/MViewer    (normally ~/.local/share/MViewer; MVIEWER_DATA_HOME overrides)
+//
+// The bundled data is made reachable from there through symbolic links to the program folder,
+// refreshed on every start. A real file in the per-user folder is never replaced -- a
+// listfile.csv put there by hand wins over a bundled one. The plugins and the two add-ons are
+// taken from the program folder directly, and the online mode's download cache defaults to
+// $XDG_CACHE_HOME/MViewer/cdn-cache (GameSource.cpp).
+//
+// Display. The viewport is a native child window with an OpenGL context of its own, and GLEW
+// as distributions build it talks GLX. So the program runs on X11 -- under a Wayland session
+// through XWayland -- unless MVIEWER_ALLOW_WAYLAND is set.
+
+#include <QString>
+
+class QWidget;
+
+namespace linuxplatform {
+
+// First thing in main(), before QApplication and before anything is written: picks the X11
+// platform plugin, switches Qt's own high-DPI scaling off (the program scales itself, see
+// Theme.h), sets the OpenGL format every window is created with, makes relative paths on the
+// command line absolute and enters the per-user folder.
+void prepare(int argc, char** argv);
+
+// Once QApplication exists: links the program folder's bundled data into the per-user folder.
+void linkProgramData();
+
+// The folder the program was started from, before prepare() left it.
+QString launchDir();
+
+// Creates the OpenGL context for `host` (a native widget that is already shown), makes it
+// current and tells the engine's VideoSettings how to make it current and how to present a
+// frame. On failure returns false and says why in `error`.
+bool createGLContext(QWidget* host, QString* error);
+
+}  // namespace linuxplatform
+
+#endif
