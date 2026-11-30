@@ -40,6 +40,11 @@ void linkProgramData();
 // The folder the program was started from, before prepare() left it.
 QString launchDir();
 
+// The file that starts the program again. Normally the executable; from an AppImage it is the
+// image file ($APPIMAGE), because the executable lies in a mount that goes away together
+// with the process that is about to end.
+QString programFile();
+
 // The folder a file dialog starts in. The working directory is the per-user data folder, so a
 // dialog that is given nothing, or a bare file name, would open in there, among games/ and
 // userSettings/. Returns `remembered` when that folder still exists, otherwise its nearest

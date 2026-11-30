@@ -284,7 +284,11 @@ static int fatalStart(LoadingSplash* splash, QWidget* win, const QString& what,
     win->close();
   if (box.clickedButton() == change && offerSourceChange()) {
     trace("restarting for the new game data source");
+#ifdef Q_OS_LINUX
+    QProcess::startDetached(linuxplatform::programFile(), QStringList());
+#else
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+#endif
     return 0;
   }
   return 1;
@@ -1667,7 +1671,11 @@ int main(int argc, char** argv)
   const int rc = app.exec();
   if (g_restart) {
     trace("restarting for the new game data source");
+#ifdef Q_OS_LINUX
+    QProcess::startDetached(linuxplatform::programFile(), QStringList());
+#else
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+#endif
   }
   return rc;
 }

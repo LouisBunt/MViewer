@@ -215,6 +215,14 @@ QString launchDir()
   return g_launchDir;
 }
 
+QString programFile()
+{
+  const QString image = QFile::decodeName(qgetenv("APPIMAGE"));
+  if (!image.isEmpty() && QFileInfo(image).isFile())
+    return image;
+  return QCoreApplication::applicationFilePath();
+}
+
 QString dialogFolder(const QString& remembered)
 {
   if (remembered.isEmpty() || QDir::isRelativePath(remembered))
