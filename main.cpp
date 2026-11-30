@@ -143,7 +143,12 @@ static GameSource resolveGameSource(LoadingSplash* splash, const gamesource::Arg
 
   // Nothing remembered, or the remembered folder is gone. The default path first, silently:
   // someone who has WoW where Battle.net puts it never sees a question -- exactly as before.
+#ifdef Q_OS_LINUX
+  // There is no such fixed path on Linux; the game sits in a Wine prefix (LinuxPlatform.h).
+  const QString folder = linuxplatform::findWoWInstall();
+#else
   const QString folder = QString::fromLatin1(kDefaultFolder);
+#endif
   if (gamesource::looksLikeWoWInstall(folder)) {
     src.kind = GameSource::Local;
     src.folder = folder;

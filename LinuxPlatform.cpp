@@ -208,6 +208,41 @@ QString launchDir()
   return g_launchDir;
 }
 
+QString findWoWInstall()
+{
+  const QString home = QDir::homePath();
+
+  // Wine prefixes: the default one, then every prefix of the front-ends that keep theirs in a
+  // folder of their own. Each of those folders holds one prefix per game or "bottle".
+  QStringList prefixes;
+  prefixes << home + "/.wine";
+  const QStringList collections = {
+    home + "/Games",                                                      // Lutris
+    home + "/.local/share/bottles/bottles",                               // Bottles
+    home + "/.var/app/com.usebottles.bottles/data/bottles/bottles",       // Bottles (Flatpak)
+    home + "/.local/share/Steam/steamapps/compatdata",                    // Steam (Proton)
+    home + "/.steam/steam/steamapps/compatdata",
+  };
+  for (const QString& collection : collections) {
+    const QFileInfoList entries =
+      QDir(collection).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo& fi : entries)
+      prefixes << fi.absoluteFilePath() << fi.absoluteFilePath() + "/pfx";  // pfx: Proton
+  }
+
+  for (const QString& prefix : prefixes) {
+    for (const char* programs : { "Program Files (x86)", "Program Files" }) {
+      const QString folder = prefix + "/drive_c/" + programs + "/World of Warcraft";
+      if (QFile::exists(folder + "/.build.info"))
+        return folder;
+    }
+    // Installed without a Windows path in between, e.g. ~/Games/World of Warcraft.
+    if (QFile::exists(prefix + "/.build.info"))
+      return prefix;
+  }
+  return QString();
+}
+
 bool createGLContext(QWidget* host, QString* error)
 {
   auto fail = [error](const QString& what) {

@@ -40,6 +40,12 @@ void linkProgramData();
 // The folder the program was started from, before prepare() left it.
 QString launchDir();
 
+// A World of Warcraft installation in one of the places Wine front-ends put it (the default
+// Wine prefix, Lutris, Bottles, Steam), or an empty string. The folder is the one that holds
+// .build.info. Stands in for the fixed "C:/Program Files (x86)/World of Warcraft" that the
+// Windows build tries before it asks.
+QString findWoWInstall();
+
 // Creates the OpenGL context for `host` (a native widget that is already shown) and makes it
 // current. On failure returns false and says why in `error`.
 bool createGLContext(QWidget* host, QString* error);
