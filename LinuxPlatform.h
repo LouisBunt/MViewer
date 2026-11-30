@@ -71,7 +71,7 @@ QString dialogFolder(const QString& remembered);
 // to a name typed without one; Qt's own dialog, which is what runs on a desktop without a
 // Qt 5 platform theme, returns the name as typed -- and the exporters then write "figur"
 // instead of "figur.obj". The suggested name is given its extension, and a name that comes
-// back without any gets the filter's (asking first if that file already exists).
+// back without one of the chosen filter's gets it (asking first if that file already exists).
 QString saveFileName(QWidget* parent, const QString& title, const QString& suggested,
                      const QString& filter);
 

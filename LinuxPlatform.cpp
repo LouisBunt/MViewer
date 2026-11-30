@@ -376,24 +376,38 @@ QString dialogFolder(const QString& remembered)
 QString saveFileName(QWidget* parent, const QString& title, const QString& suggested,
                      const QString& filter)
 {
-  // The first "*.ext" of the filter, whichever way it is written: Qt's "PNG-Bild (*.png);;..."
-  // or the exporters' "FBX files (*.fbx)|*.fbx".
-  const QRegularExpressionMatch m =
-    QRegularExpression(QStringLiteral("\\*\\.([A-Za-z0-9]+)")).match(filter);
-  const QString extension = m.hasMatch() ? QLatin1Char('.') + m.captured(1) : QString();
+  // The "*.ext" patterns of a filter, whichever way it is written: Qt's
+  // "PNG-Bild (*.png);;JPEG (*.jpg *.jpeg)" or the exporters' "FBX files (*.fbx)|*.fbx".
+  const auto extensions = [](const QString& of) {
+    QStringList found;
+    QRegularExpressionMatchIterator it =
+      QRegularExpression(QStringLiteral("\\*(\\.[A-Za-z0-9]+)")).globalMatch(of);
+    while (it.hasNext())
+      found << it.next().captured(1);
+    return found;
+  };
+  // Not "has a suffix": in "Ork v1.5" everything after the last dot would pass for one.
+  const auto complete = [](const QString& name, const QStringList& known) {
+    for (const QString& extension : known)
+      if (name.endsWith(extension, Qt::CaseInsensitive))
+        return true;
+    return known.isEmpty();
+  };
 
   QString start = suggested;
-  if (!start.isEmpty() && !extension.isEmpty() && QFileInfo(start).suffix().isEmpty())
-    start += extension;
+  if (!start.isEmpty() && !complete(start, extensions(filter)))
+    start += extensions(filter).first();
 
   for (;;) {
-    QString path = QFileDialog::getSaveFileName(parent, title, start, filter);
-    if (path.isEmpty() || extension.isEmpty() || !QFileInfo(path).suffix().isEmpty())
+    QString chosen;
+    QString path = QFileDialog::getSaveFileName(parent, title, start, filter, &chosen);
+    const QStringList known = extensions(chosen.isEmpty() ? filter : chosen);
+    if (path.isEmpty() || complete(path, known))
       return path;
 
-    // Typed without an extension. The dialog asked about overwriting the name as typed, not
+    // Typed without the extension. The dialog asked about overwriting the name as typed, not
     // about the file that is going to be written.
-    path += extension;
+    path += known.first();
     if (!QFileInfo::exists(path)
         || QMessageBox::question(parent, title,
                                  QString::fromUtf8("%1 gibt es schon. Überschreiben?")
