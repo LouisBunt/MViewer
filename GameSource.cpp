@@ -395,6 +395,34 @@ bool prepareCache(const QString& dir, QString* error)
     "Online-Cache von MViewer -- Spieldateien von Blizzards Download-Servern.\n"
     "Darf gelöscht werden; fehlende Dateien werden beim nächsten Online-Start neu geladen.\n")
             .toUtf8());
+#ifdef Q_OS_LINUX
+  // One start with sudo leaves files and folders of root's in the cache. The folder itself
+  // still passes the test above, but the engine can then neither replace the two tables of
+  // the version service nor add downloads -- and reports that as "offline".
+  f.close();
+  QStringList foreign;
+  QDirIterator folders(dir, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+  while (folders.hasNext() && foreign.size() < 5) {
+    folders.next();
+    if (!folders.fileInfo().isWritable())
+      foreign << folders.filePath();
+  }
+  QDirIterator tables(dir, QStringList() << QStringLiteral("versions") << QStringLiteral("cdns"),
+                      QDir::Files, QDirIterator::Subdirectories);
+  while (tables.hasNext() && foreign.size() < 5) {
+    tables.next();
+    if (!tables.fileInfo().isWritable())
+      foreign << tables.filePath();
+  }
+  if (!foreign.isEmpty()) {
+    *error = QObject::tr("Im Cache-Ordner liegen Dateien oder Ordner, die dieser Benutzer nicht "
+                         "ändern darf – etwa nach einem Start mit sudo:\n%1\n\nAbhilfe: den "
+                         "Cache-Ordner löschen oder dem eigenen Benutzer zurückgeben "
+                         "(sudo chown -R \"$USER\" \"%2\").")
+               .arg(foreign.join(QLatin1Char('\n')), dir);
+    return false;
+  }
+#endif
   return true;
 }
 
