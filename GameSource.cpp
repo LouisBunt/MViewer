@@ -221,13 +221,19 @@ void save(const GameSource& src)
 
 bool sameSource(const GameSource& a, const GameSource& b)
 {
+#ifdef Q_OS_LINUX
+  // File names differ by case there: ".../WoW" and ".../wow" are two folders.
+  const Qt::CaseSensitivity pathCase = Qt::CaseSensitive;
+#else
+  const Qt::CaseSensitivity pathCase = Qt::CaseInsensitive;
+#endif
   if (a.kind != b.kind)
     return false;
   if (a.kind == GameSource::Local)
-    return QDir::cleanPath(a.folder).compare(QDir::cleanPath(b.folder), Qt::CaseInsensitive) == 0;
+    return QDir::cleanPath(a.folder).compare(QDir::cleanPath(b.folder), pathCase) == 0;
   if (a.kind == GameSource::Online)
     return a.region == b.region && a.locale == b.locale
-           && QDir::cleanPath(a.cacheDir).compare(QDir::cleanPath(b.cacheDir), Qt::CaseInsensitive) == 0;
+           && QDir::cleanPath(a.cacheDir).compare(QDir::cleanPath(b.cacheDir), pathCase) == 0;
   return true;
 }
 
