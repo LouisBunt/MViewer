@@ -82,6 +82,15 @@ Körpergröße, Spielversion).
 Die Übergabe ist mit einem echten Formwerk noch nicht erprobt. Wie der Ordner
 aufgebaut ist, steht in `FORMWERK-BRUECKE.md` im Quellcode.
 
+## NPCs in ihrer Ausrüstung
+
+Viele NPCs baut das Spiel aus einem Charaktermodell, etwa Thrall, Tyrande oder
+die Stadtwachen. Bisher standen sie im NPC-Browser in Unterwäsche da. Jetzt
+tragen sie ihre Rüstung und Waffen, ihre Frisur und ihr Gesicht wie im Spiel.
+Ihre Teile stehen im Reiter „Anpassen“ und im Reiter „Druck“ und lassen sich
+einzeln ablegen und wieder anlegen. Dafür baut MViewer die Datenbank beim ersten
+Start einmal neu auf.
+
 ## NPC-Aussehen
 
 Hautfarben, Augen und Augenformen, die es im Spiel nur bei NPCs gibt, stehen

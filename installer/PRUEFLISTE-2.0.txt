@@ -100,36 +100,43 @@ NPC-Aussehen
 16. Eine der neuen Hautfarben wählen, dann den Schalter wieder ausschalten.
     => Die Haut springt auf eine normale Farbe zurück, wieder 15 Farben.
 
+NPCs
+
+17. Links die Kategorie "NPCs" wählen, "Tyrande" oder "Thrall" suchen und ein
+    paar Treffer nacheinander doppelt anklicken.
+    => Jede und jeder steht angezogen da, mit Rüstung, Frisur und Gesicht wie
+       im Spiel, keiner in Unterwäsche.
+
 Druck
 
-17. Ein Set anlegen (Schritt 9), dann Alt+5.
+18. Ein Set anlegen (Schritt 9), dann Alt+5.
     => Der Reiter "Druck". Oben "Tragbar | Figur", darunter "Körpergröße",
        dann eine Liste der getragenen Teile mit Schildern "Druckteil",
        "Körperfläche" oder "nur Textur".
 
-18. Körpergröße auf deine eigene stellen. Kurz warten.
+19. Körpergröße auf deine eigene stellen. Kurz warten.
     => Bei jedem Druckteil steht nach ein paar Sekunden eine Größe wie
        "ca. 30 × 25 × 28 cm" und "passt" oder "zu groß".
 
-19. Bei "Druckraum" deinen Drucker wählen (oder "Eigene Maße …").
+20. Bei "Druckraum" deinen Drucker wählen (oder "Eigene Maße …").
     => Die Urteile "passt"/"zu groß" ändern sich passend.
 
-20. Ein oder zwei Druckteile angekreuzt lassen, "Teile exportieren …"
+21. Ein oder zwei Druckteile angekreuzt lassen, "Teile exportieren …"
     drücken, als Dateityp 3MF wählen, speichern.
     => Die Meldung "2 Teile exportiert nach …". Im Ordner liegen die
        .3mf-Datei und eine .teile.json.
 
-21. Die .3mf-Datei in deinen Slicer (PrusaSlicer) ziehen und ein Teil
+22. Die .3mf-Datei in deinen Slicer (PrusaSlicer) ziehen und ein Teil
     ausmessen.
     => Der Slicer fragt nicht nach der Einheit. Die Maße stimmen bis auf
        wenige Millimeter mit der Angabe im Reiter "Druck" überein. Das ist der
        wichtigste Schritt der ganzen Liste.
 
-22. Dasselbe als STL exportieren.
+23. Dasselbe als STL exportieren.
     => Je Teil eine eigene Datei, etwa <Name>_01_kopf.stl. Im Slicer gleich
        groß wie die 3MF-Teile.
 
-23. Ein Teil, das größer ist als dein Druckraum: "Auf Druckraum zerteilen"
+24. Ein Teil, das größer ist als dein Druckraum: "Auf Druckraum zerteilen"
     einschalten und exportieren.
     => Statt eines Teils mehrere Stücke, jedes passt auf die Platte. Wo das
        Teil selbst geschlossen ist, sind auch die Schnittflächen geschlossen.
@@ -138,51 +145,51 @@ Druck
        offen bleiben, und der Slicer meldet dort beim Laden eine Reparatur.
        Das ist erwartet und kein Fehler dieses Schritts.
 
-24. Eine Waffe in die linke Hand (Schildhand) legen und mit "Figur"
+25. Eine Waffe in die linke Hand (Schildhand) legen und mit "Figur"
     exportieren.
     => In der Datei zeigt die Waffe in dieselbe Richtung wie im Fenster.
 
 Formwerk
 
-25. "An Formwerk übergeben" drücken.
+26. "An Formwerk übergeben" drücken.
     => Ein Explorer-Fenster öffnet sich mit einem neuen Ordner unter
        Dokumente\MViewer\Formwerk-Uebergabe\. Darin <Name>.3mf,
        <Name>.teile.json und uebergabe.json. Die Meldung im Reiter sagt, die
        Datei ins Formwerk-Fenster zu ziehen.
 
-26. Die .3mf-Datei ins Formwerk-Fenster ziehen.
+27. Die .3mf-Datei ins Formwerk-Fenster ziehen.
     => Formwerk importiert die Teile mit ihren Namen und in der richtigen
        Größe (Millimeter, oben ist Z). Die Teile schauen zur Seite; das ist
        bekannt und richtig.
 
 Bisherige Funktionen
 
-27. Reiter "Export" (Alt+4).
+28. Reiter "Export" (Alt+4).
     => Unten der Abschnitt "FÜR DEN 3D-DRUCK" mit einem kurzen Text und dem
        Knopf "Zum Tab „Druck“"; der Knopf öffnet den Reiter "Druck".
 
-28. Einen Charakter als FBX exportieren und in Blender importieren, wie
+29. Einen Charakter als FBX exportieren und in Blender importieren, wie
     bisher.
     => Wie in 1.5.
 
-29. Reiter "Import": einen Anprobe-Link von Wowhead einfügen und einmal einen
+30. Reiter "Import": einen Anprobe-Link von Wowhead einfügen und einmal einen
     Armory-Charakter laden.
     => Beides funktioniert wie in 1.5 (der Armory-Vermittler kann zeitweise
        nicht erreichbar sein; dann ein zweiter Versuch).
 
-30. Einen Wowhead-Link mit http:// statt https:// importieren
+31. Einen Wowhead-Link mit http:// statt https:// importieren
     (Outfit- oder Set-Link).
     => Wird trotzdem geladen.
 
 Veröffentlichen (erst wenn Teil A und B in Ordnung sind)
 
-31. Auf GitHub: Actions > "Windows build" > "Run workflow", den Zweig wählen
+32. Auf GitHub: Actions > "Windows build" > "Run workflow", den Zweig wählen
     und das Häkchen "release_dry_run" setzen.
     => Der Lauf wird grün und zeigt in der Zusammenfassung den Text, der als
        Beschreibung der Veröffentlichung erscheinen wird. Keine Warnung
        "Inno Setup".
 
-32. Den Pull-Request zusammenführen, dann den Tag v2.0.0 setzen (genau so,
+33. Den Pull-Request zusammenführen, dann den Tag v2.0.0 setzen (genau so,
     mit kleinem v).
     => Auf GitHub entsteht die Veröffentlichung "MViewer 2.0.0" mit
        MViewer-Setup-2.0.0.exe; einige Zeit später kommt
@@ -195,7 +202,7 @@ Das Programm ist unter Linux gebaut und ausprobiert worden, aber nur auf einem
 virtuellen Bildschirm ohne Grafikkarte. CachyOS, KDE Plasma 6 und eine echte
 Grafikkarte: bitte prüfen.
 
-33. Die Datei MViewer-2.0.0-x86_64.AppImage herunterladen (aus der
+34. Die Datei MViewer-2.0.0-x86_64.AppImage herunterladen (aus der
     Veröffentlichung oder aus dem Artefakt "MViewer-Linux" des Laufs).
     Im Terminal:
         chmod +x MViewer-2.0.0-x86_64.AppImage
@@ -208,19 +215,19 @@ Grafikkarte: bitte prüfen.
        installieren (sudo pacman -S fuse3) oder den Hinweis in der LIESMICH
        unter "Linux" lesen.
 
-34. Einen Charakter laden und mit der Maus drehen.
+35. Einen Charakter laden und mit der Maus drehen.
     => Die Figur ist farbig (Texturen), nicht schwarz oder verrauscht, und
        dreht sich flüssig.
 
-35. Die Schritte 6 bis 10 (Sets) und 17 bis 21 (Druck) aus Teil A
+36. Die Schritte 6 bis 10 (Sets) und 18 bis 22 (Druck) aus Teil A
     wiederholen.
     => Wie unter Windows.
 
-36. Ohne Formwerk: "An Formwerk übergeben".
+37. Ohne Formwerk: "An Formwerk übergeben".
     => Der Dateimanager öffnet den neuen Ordner unter
        ~/Dokumente/MViewer/Formwerk-Uebergabe/ (oder ~/Documents/...).
 
-37. Formwerk starten, dann in MViewer noch einmal "An Formwerk übergeben".
+38. Formwerk starten, dann in MViewer noch einmal "An Formwerk übergeben".
     => Die Meldung "Formwerk wird aufgerufen …", danach "Formwerk hat die
        Datei übernommen". In Formwerk stehen die Teile. Während des Wartens
        lässt sich MViewer weiter bedienen.
@@ -228,15 +235,15 @@ Grafikkarte: bitte prüfen.
        den Pfad zu formwerk-cli notieren (z.B. mit "which formwerk-cli") und
        melden.
 
-38. Im Terminal:
+39. Im Terminal:
         ./MViewer-2.0.0-x86_64.AppImage --install-menu-entry
     => Im KDE-Startmenü steht "MViewer" mit Symbol und startet das Programm.
 
-39. Das Fenster verschieben (an der Titelleiste ziehen) und an der Ecke
+40. Das Fenster verschieben (an der Titelleiste ziehen) und an der Ecke
     rechts unten größer ziehen.
     => Beides geht. Einrasten an den Bildschirmkanten gibt es nicht; das ist
        bekannt.
 
-40. Einen Charakter als FBX exportieren und in Blender importieren.
+41. Einen Charakter als FBX exportieren und in Blender importieren.
     => Wie unter Windows. (Ein Blender aus Flatpak wird für das Add-on nicht
        gefunden; das ist bekannt.)

@@ -135,7 +135,9 @@ void WoWItem::setId(int id)
 
 void WoWItem::setDisplayId(int id)
 {
-  if (displayId_ != id)
+  // setId(0) empties the slot but keeps displayId_, so the same display put back on an
+  // emptied slot is a change too.
+  if (displayId_ != id || id_ != -1)
   {
     if (charModel_)
       charModel_->cd.setNpcBake(0); // see setId()
@@ -960,11 +962,17 @@ void WoWItem::load(QString & f)
           // default look, which is why an exported FBX could show different textures than the
           // viewport. Set displayId_ directly (not via setDisplayId(), which also resets id_ to -1 --
           // we want to KEEP the real item id for name/tooltip/re-save purposes).
+          // An NPC's piece is a display without an item (id -1). Through setDisplayId() it is
+          // the same piece as before the save, name included; set directly it kept the empty
+          // slot's name and the character panel did not list it.
+          const bool npcPiece = (savedId == -1 && savedDisplayId > 0);
+          if (npcPiece)
+            setDisplayId(savedDisplayId);
           if (savedId != -1)
             setId(savedId);
-          if (nbLevels_ > 1)
+          if (!npcPiece && nbLevels_ > 1)
             setLevel(savedLevel);
-          const bool forcedDisplayId = (savedDisplayId != -1 && displayId_ != savedDisplayId);
+          const bool forcedDisplayId = (!npcPiece && savedDisplayId != -1 && displayId_ != savedDisplayId);
           if (forcedDisplayId)
           {
             displayId_ = savedDisplayId;

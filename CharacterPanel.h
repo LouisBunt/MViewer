@@ -1,6 +1,7 @@
 #ifndef CHARACTERPANEL_H
 #define CHARACTERPANEL_H
 
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -90,6 +91,13 @@ public:
   // then prove the path without clicking the row's "x".
   void unequipSlot(int slot);
 
+  // An NPC's own outfit: pieces that exist only as a display (and weapons the item list has
+  // no name for) cannot be put back through the id field. The menu controller calls this
+  // once the NPC is dressed; a slot emptied afterwards offers its NPC piece again in the
+  // row's button instead of the "x". Forgotten with the model (setModel).
+  void rememberNpcOutfit();
+  void restoreNpcPiece(int slot);
+
   // Item view: show ONLY the piece in `slot`, hiding the figure and every other item;
   // slot < 0 restores the whole character. See the implementation for why this beats
   // loading the item's model on its own.
@@ -133,6 +141,7 @@ public:
   WoWModel* model() const { return model_; }
 
 signals:
+  // The look or the outfit changed -- through this panel, or re-read by refresh().
   void customizationChanged();
 
   // A customization choice that needs a DIFFERENT model file than the one loaded --
@@ -180,6 +189,9 @@ private:
   std::vector<QToolButton*> focusButtons_;  // the per-row eye: show only this piece
   int focusSlot_ = -1;                // -1 = whole character visible
   int lastFocusSlot_ = -1;            // for the toolbar's on/off switch
+  // rememberNpcOutfit(): slot -> the NPC's piece, as (item id, display id); item id -1
+  // for a piece that is only a display.
+  std::map<int, std::pair<int, int>> npcOutfit_;
   bool updating_ = false;      // guards against reacting to our own writes
 
 protected:

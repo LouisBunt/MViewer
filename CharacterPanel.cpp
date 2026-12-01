@@ -346,6 +346,7 @@ void CharacterPanel::setModel(WoWModel* model)
   // it would toggle the focus OFF rather than on.
   focusSlot_ = -1;
   lastFocusSlot_ = -1;
+  npcOutfit_.clear();
   if (!model_) {
     // Loading a creature used to tear down only the customization pickers and leave the
     // previous character's equipment list, tabard and toggles standing. They were inert
@@ -561,6 +562,21 @@ bool hasOwnGeometry(const WoWItem* item)
   return item && (!item->models().empty() || (item->mergedModel() && item->mergedModel()->ok));
 }
 
+// The game's "---- None ----" record: the name of an empty slot, and also what an item gets
+// that the item list has no entry for.
+bool placeholderName(const WoWItem* item)
+{
+  return item && item->name().startsWith(QStringLiteral("----"));
+}
+
+// Worn: an id other than 0, and not the placeholder -- unless the piece is on screen anyway.
+// Many NPC weapons (Creature.AlwaysItem) have a look but no entry in the item list, so their
+// name is the placeholder while the weapon is in the hand.
+bool isWorn(const WoWItem* item)
+{
+  return item && item->id() != 0 && (!placeholderName(item) || hasOwnGeometry(item));
+}
+
 }
 
 void CharacterPanel::buildTabard()
@@ -694,7 +710,13 @@ void CharacterPanel::buildEquipment()
     // Taking a single piece off used to be impossible: clearing meant everything at once.
     auto* clear = uikit::iconButton("x", QString::fromUtf8("Ablegen"));
     clear->setProperty("charSlot", (int)s.slot);
-    connect(clear, &QToolButton::clicked, this, [this, s]() { unequipSlot((int)s.slot); });
+    // On an emptied slot of an NPC the same button puts the NPC's piece back.
+    connect(clear, &QToolButton::clicked, this, [this, s]() {
+      if (model_ && !isWorn(model_->getItem(s.slot)))
+        restoreNpcPiece((int)s.slot);
+      else
+        unequipSlot((int)s.slot);
+    });
     rr->addWidget(clear);
 
     equipRows_->addWidget(row);
@@ -749,6 +771,40 @@ void CharacterPanel::unequipSlot(int slot)
   emit customizationChanged();
 }
 
+void CharacterPanel::rememberNpcOutfit()
+{
+  npcOutfit_.clear();
+  if (!model_)
+    return;
+  for (const auto& s : kSlots) {
+    const WoWItem* item = model_->getItem(s.slot);
+    if (isWorn(item))
+      npcOutfit_[(int)s.slot] = std::make_pair(item->id(), item->displayId());
+  }
+}
+
+void CharacterPanel::restoreNpcPiece(int slot)
+{
+  const auto it = npcOutfit_.find(slot);
+  if (!model_ || !model_->cd.isNPC || it == npcOutfit_.end())
+    return;
+  WoWItem* item = model_->getItem((CharSlots)slot);
+  if (!item || isWorn(item))
+    return;
+
+  note(QString("restore npc piece slot %1 (item %2, display %3)")
+         .arg(slot).arg(it->second.first).arg(it->second.second));
+  // The baked body texture is not coming back: it went with the first piece taken off, and
+  // it also holds that piece's look. The piece is composed over the skin like any other.
+  if (it->second.first > 0)
+    item->setId(it->second.first);
+  else
+    item->setDisplayId(it->second.second);
+  model_->refresh();
+  refreshEquipment();
+  emit customizationChanged();
+}
+
 void CharacterPanel::refreshEquipment()
 {
   if (!model_)
@@ -768,16 +824,21 @@ void CharacterPanel::refreshEquipment()
     // the database gives as "---- None ----". Printing that verbatim was worse than printing
     // nothing: it looks like a real item with a broken name.
     const QString rawName = item ? item->name() : QString();
-    const bool placeholder = rawName.startsWith(QStringLiteral("----"));
-    const bool worn = item && item->id() != 0 && !placeholder;
+    const bool placeholder = placeholderName(item);
+    const bool worn = isWorn(item);
+    // An emptied slot of an NPC offers the NPC's own piece back (rememberNpcOutfit).
+    const bool restorable = !worn && model_->cd.isNPC && npcOutfit_.count((int)s.slot) > 0;
 
     // Hidden, not removed. setVisible() on these used to make every row change width as
     // items came and went, so a button could vanish from under the pointer between the
     // decision to click and the click. The space is reserved in every row.
     if (clear) {
-      clear->setEnabled(worn);
+      clear->setEnabled(worn || restorable);
       clear->setVisible(true);
-      clear->setIcon(Theme::icon("x", QColor(worn ? tok::fgMuted : tok::bgPanel)));
+      clear->setIcon(Theme::icon(restorable ? "refresh-cw" : "x",
+                                 QColor(worn || restorable ? tok::fgMuted : tok::bgPanel)));
+      clear->setToolTip(restorable ? QString::fromUtf8("NPC-Teil wieder anlegen")
+                                   : QString::fromUtf8("Ablegen"));
     }
     if (focus) {
       // Only offered where there IS geometry to look at: texture-only armour would switch
@@ -805,6 +866,12 @@ void CharacterPanel::refreshEquipment()
     if (item->id() == -1 && item->displayId() > 0) {
       lbl->setFullText(QString::fromUtf8("NPC-Teil %1").arg(item->displayId()));
       lbl->setTooltipSuffix(QString::fromUtf8("Darstellung %1").arg(item->displayId()));
+      continue;
+    }
+
+    if (placeholder) {
+      lbl->setFullText(QString::fromUtf8("Item %1 (ohne Namen)").arg(item->id()));
+      lbl->setTooltipSuffix(QString::fromUtf8("Item %1").arg(item->id()));
       continue;
     }
 
@@ -1054,17 +1121,21 @@ std::vector<WornPiece> CharacterPanel::wornPieces() const
 
   for (const auto& s : kSlots) {
     WoWItem* item = model_->getItem(s.slot);
-    // "Worn" as refreshEquipment() decides it: an id other than 0, and not the game's
-    // own "---- None ----" placeholder.
-    if (!item || item->id() == 0 || item->name().startsWith(QStringLiteral("----")))
+    // "Worn" as refreshEquipment() decides it (isWorn).
+    if (!isWorn(item))
       continue;
     // Per piece, not per slot: a breastplate that is only painted on must not be
     // announced as part of the body's shape.
     const int kind = hasOwnGeometry(item) ? 0 : reshapesBody(s.slot, *item) ? 1 : 2;
+    // A head piece has no place in the body texture, so without a model and without geosets
+    // it puts nothing on the figure. NPCs wear such displays to hide the hair (134908).
+    if (s.slot == CS_HEAD && kind == 2)
+      continue;
     // An NPC's piece has no item id, and the engine names it "NPC Item" -- English, and
     // the same for every slot. The list is German and has to tell the pieces apart.
     const QString label = QString::fromUtf8(s.label);
     const QString name = item->id() < 0 ? QString::fromUtf8("NPC-Teil (%1)").arg(label)
+                       : placeholderName(item) ? QString::fromUtf8("%1 (Item %2)").arg(label).arg(item->id())
                        : item->name().isEmpty() ? label : item->name();
     out.push_back({ (int)s.slot, item->id() > 0 ? item->id() : 0, name, kind });
   }
@@ -1143,6 +1214,10 @@ void CharacterPanel::refresh()
   updating_ = true;
   dhMode_->setChecked(model_->cd.isDemonHunter());
   updating_ = false;
+
+  // Whoever changed the model behind the panel's back (an NPC, a character file, an import)
+  // changed the outfit too, and the print page lists it from wornPieces().
+  emit customizationChanged();
 }
 
 void CharacterPanel::setShowCreatureLooks(bool on)

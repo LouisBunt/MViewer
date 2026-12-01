@@ -1992,9 +1992,23 @@ QString MenuController::showCharacterNpc(int displayId, int creatureId)
     { 8, CS_GLOVES }, { 9, CS_TABARD }, { 10, CS_CAPE }
   };
   int worn = 0;
+  // Only displays that bring something: a model, a texture, a geoset or the hiding of hair
+  // under a helmet. Display 224 and thousands of others like it are all zeros; worn, they
+  // were "pieces" nobody could see, and an empty tabard switched on the tabard geoset
+  // without a texture (a grey plate on a Dracthyr).
   sqlResult gear = GAMEDATABASE.sqlQuery(
-    QString("SELECT ItemDisplayInfoID, ItemSlot FROM NpcModelItemSlotDisplayInfo "
-            "WHERE NpcModelID = %1").arg(extraId));
+    QString("SELECT n.ItemDisplayInfoID, n.ItemSlot FROM NpcModelItemSlotDisplayInfo n "
+            "JOIN ItemDisplayInfo d ON d.ID = n.ItemDisplayInfoID "
+            "WHERE n.NpcModelID = %1 AND (d.ModelResourcesID1 <> 0 OR d.ModelResourcesID2 <> 0 "
+            "OR d.ModelMaterialResourcesID1 <> 0 OR d.ModelMaterialResourcesID2 <> 0 "
+            "OR d.GeosetGroup1 <> 0 OR d.GeosetGroup2 <> 0 OR d.GeosetGroup3 <> 0 "
+            "OR d.GeosetGroup4 <> 0 OR d.GeosetGroup5 <> 0 OR d.GeosetGroup6 <> 0 "
+            "OR d.AttachmentGeosetGroup1 <> 0 OR d.AttachmentGeosetGroup2 <> 0 "
+            "OR d.AttachmentGeosetGroup3 <> 0 OR d.AttachmentGeosetGroup4 <> 0 "
+            "OR d.AttachmentGeosetGroup5 <> 0 OR d.AttachmentGeosetGroup6 <> 0 "
+            "OR d.HelmetGeosetVis1 <> 0 OR d.HelmetGeosetVis2 <> 0 "
+            "OR EXISTS (SELECT 1 FROM ItemDisplayInfoMaterialRes m "
+            "WHERE m.ItemDisplayInfoID = d.ID))").arg(extraId));
   if (gear.valid) {
     for (const auto& row : gear.values) {
       const auto slot = kSlotMap.find(row[1].toInt());
@@ -2011,15 +2025,31 @@ QString MenuController::showCharacterNpc(int displayId, int creatureId)
   // The weapons are items of the creature, not of its display.
   if (creatureId > 0) {
     sqlResult hands = GAMEDATABASE.sqlQuery(
-      QString("SELECT AlwaysItem1, AlwaysItem2 FROM Creature WHERE ID = %1").arg(creatureId));
+      QString("SELECT AlwaysItem1, AlwaysItem2, AlwaysItem3 FROM Creature WHERE ID = %1")
+        .arg(creatureId));
     if (hands.valid && !hands.empty()) {
       const CharSlots handSlots[2] = { CS_HAND_RIGHT, CS_HAND_LEFT };
+      bool armed = false;
       for (int i = 0; i < 2; ++i) {
         const int itemId = hands.values[0][i].toInt();
         if (itemId <= 0)
           continue;
         if (WoWItem* item = m->getItem(handSlots[i])) {
           item->setId(itemId);
+          ++worn;
+          armed = true;
+        }
+      }
+      // The ranged weapon is in a hand only when there is no melee weapon to show. A bow
+      // (InventoryType 15) is held in the left hand, guns, crossbows, wands and thrown
+      // weapons in the right.
+      const int rangedId = hands.values[0][2].toInt();
+      if (!armed && rangedId > 0) {
+        sqlResult kind = GAMEDATABASE.sqlQuery(
+          QString("SELECT InventoryType FROM Item WHERE ID = %1").arg(rangedId));
+        const bool bow = kind.valid && !kind.empty() && kind.values[0][0].toInt() == 15;
+        if (WoWItem* item = m->getItem(bow ? CS_HAND_LEFT : CS_HAND_RIGHT)) {
+          item->setId(rangedId);
           ++worn;
         }
       }
@@ -2040,6 +2070,8 @@ QString MenuController::showCharacterNpc(int displayId, int creatureId)
 
   m->cd.isNPC = true;
   m->refresh();
+  // Before refresh(): the panel offers these pieces back once one is taken off.
+  win_->characterPanel()->rememberNpcOutfit();
   win_->characterPanel()->refresh();
   modelChanged();
   int notTaken = 0;
@@ -2061,10 +2093,14 @@ QString MenuController::showCharacterNpc(int displayId, int creatureId)
     choiceIds.push_back(c.second);
   win_->characterPanel()->applyPostureFor(choiceIds);
   WoWModel* now = characterModel();
-  if (now && now != m && bakeFile != 0) {
-    now->cd.setNpcBake(bakeFile);
+  if (now && now != m) {
+    // The new model came with a new panel state; the outfit it carries is the NPC's.
     now->cd.isNPC = true;
+    if (bakeFile != 0)
+      now->cd.setNpcBake(bakeFile);
     now->refresh();
+    win_->characterPanel()->rememberNpcOutfit();
+    win_->characterPanel()->refresh();
   }
   return QString();
 }

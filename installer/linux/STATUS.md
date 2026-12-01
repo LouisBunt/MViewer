@@ -27,8 +27,8 @@ What changed against the sections below, which describe the port branch:
   `--shot`, and count as scripted runs (`LinuxPlatform.cpp`).
 - `safestart::pin` replaces the old `QDir::setCurrent` on Windows only; on Linux nothing is
   pinned and the system's (or the AppImage's) OpenSSL configuration stays in charge.
-- The database schema is 16: the port's 15 and the 2.0 wardrobe tables (14 on that branch)
-  meet there. The 2.0 package's notes about nine sets without a name are void: the port's
+- The database schema is 17: the port's 15 and the 2.0 wardrobe tables (14 on that branch)
+  meet at 16, and 17 adds the tables for NPCs built from a character model. The 2.0 package's notes about nine sets without a name are void: the port's
   reader fix for texts in further sections gives them their names.
 - "For the merge" below: `__int32=int` for `animtest` is gone; the lists of include
   directories and libraries needed no change, because 2.0 adds no library or include

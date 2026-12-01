@@ -251,8 +251,14 @@ Beim ersten Anzeigen eines NPCs entsteht sein Vorschaubild und haengt ab dann
 in der Liste; Draufzeigen mit der Maus zeigt es gross. Die Sammlung waechst
 also mit der Benutzung.
 
-Grenze dieser Fassung: gepanzerte Humanoide (NPCs mit kompletter Ruestung wie
-Stadtwachen) erscheinen mit Koerper und Haut, aber ohne ihre Ruestungsteile.
+NPCs, die das Spiel aus einem Charaktermodell baut (Thrall, Tyrande,
+Stadtwachen, ...), erscheinen so angezogen wie im Spiel: mit Ruestung, Waffen,
+Frisur und Gesicht. Teile, die nur der NPC hat, stehen im Reiter "Anpassen" als
+"NPC-Teil" mit einer Nummer, Waffen ohne Namen als "Item ... (ohne Namen)". Ein
+abgelegtes NPC-Teil holt der Knopf am Ende seiner Zeile zurueck, der nach dem
+Ablegen statt des "x" dort steht. Sobald ein Teil oder eine Anpassung wechselt,
+setzt MViewer Haut und Gesicht aus den Anpassungen zusammen statt aus dem fertig
+gemalten Bild des Spiels; das sieht fast gleich aus.
 
 
 Sets finden und anlegen
@@ -629,6 +635,9 @@ Neu in 2.0: Sets, Druck und Linux
 - Schalter "NPC-Aussehen anbieten" im Reiter "Anpassen". Hautfarben und Augen,
   die es nur bei NPCs gibt, stehen ohne ihn nicht mehr in den Listen. Siehe
   "NPC-Aussehen anbieten".
+- NPCs, die aus einem Charaktermodell gebaut sind, tragen jetzt ihre Ruestung,
+  Waffen, Frisur und ihr Gesicht statt Unterwaesche. Die Datenbank wird dafuer
+  beim ersten Start einmal neu aufgebaut. Siehe "NPCs mit Namen finden".
 - Linux: MViewer laeuft als AppImage ohne Wine. Siehe "Linux".
 - Ein einzelnes Item wird an der zuletzt geladenen Figur gezeigt statt immer am
   Ork-Mann.

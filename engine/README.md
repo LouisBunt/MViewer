@@ -128,6 +128,18 @@ without game data (`tests/meshtest`, `prepmeshtest`, `pipelinetest`):
 | `PrintRefine`, `PrintShell`, `PrintCut` (new) | smoothing subdivision; an inward wall for open sheets; planar cuts to the build volume with capped, flat faces |
 | `STLExporter`, `PrintMesh` | a `.3mf` target or `parts.mode=teile` takes the new path; without the new parameters the old export writes the same triangles as 1.5 (only the version in the file header differs), except for a left-hand item whose display flags carry 0x100, which is now mirrored as the viewport draws it |
 
+NPCs that the game builds from a character model (a `CreatureDisplayInfo` with an
+`ExtendedDisplayInfoID`), which the application dresses in `MenuController::showCharacterNpc`:
+
+| Where | Change |
+|---|---|
+| `bin_support/wow/12.0/database.xml` | `CreatureDisplayInfoExtra` in its 11.1–12.1 layout (race, sex, class, baked texture), `CreatureDisplayInfoOption` (the NPC's customisation choices), `Creature.AlwaysItem` (its weapons) |
+| `GameDatabase::initFromXML` | schema 17, so every older cache is rebuilt once |
+| `CharDetails::setNpcBake` / `npcBake`, `WoWModel::refresh` | the texture the game baked for the NPC is the base of the body texture; equipment is composed over it; `reset`, any `set` and any item change drop it |
+| `WoWItem::displayId`, `WoWModel::isWearingARobe`, helmet geosets in `WoWModel::refresh` | a piece that is only a display (an NPC's) is recognised as a robe and hides hair and ears under a helmet like an item does |
+| `WoWItem::setDisplayId`, `WoWItem::load(QString&)` | a display put back on a slot emptied with `setId(0)` loads again (it kept the old display id and counted as unchanged); a saved piece that is only a display is loaded through `setDisplayId`, so it is the same piece as before the save (a character file, the upright orc's model swap) |
+| `CharTexture.h` | `LAYOUT_BASE_REGION` moved here from `CharTexture.cpp` |
+
 ## Building
 
 On its own, before the application, which links its import libraries:
