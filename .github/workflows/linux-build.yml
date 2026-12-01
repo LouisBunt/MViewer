@@ -58,7 +58,7 @@ jobs:
       - name: listfile.csv (wowdev/wow-listfile)
         run: |
           out=engine/bin_support/wow/listfile.csv
-          curl -fsSL --retry 3 -o "$out" "$LISTFILE_URL"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$out" "$LISTFILE_URL"
           awk -v s="$(stat -c %s "$out")" 'BEGIN { printf "listfile.csv: %.1f MB\n", s / 1048576 }'
 
       # WMV_BUILD_FBX=ON: a missing SDK stops the build instead of leaving the exporter out.

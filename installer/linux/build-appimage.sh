@@ -292,7 +292,7 @@ fi
 if [ -z "$runtime" ]; then
   runtime="$work/runtime-x86_64"
   if ! echo "$runtime_sha256  $runtime" | sha256sum -c --status 2> /dev/null; then
-    curl -fsSL --retry 3 -o "$runtime" "$runtime_url" || die "could not download $runtime_url"
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$runtime" "$runtime_url" || die "could not download $runtime_url"
   fi
   echo "$runtime_sha256  $runtime" | sha256sum -c --status \
     || die "$runtime does not have the expected SHA-256 ($runtime_sha256)"

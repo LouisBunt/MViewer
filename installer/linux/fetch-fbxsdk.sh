@@ -21,7 +21,7 @@ die() { echo "fetch-fbxsdk: $*" >&2; exit 1; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-curl -fsSL --retry 3 -o "$tmp/sdk.tar.gz" "$url" || die "download failed: $url"
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$tmp/sdk.tar.gz" "$url" || die "download failed: $url"
 mkdir "$tmp/outer"
 tar -xzf "$tmp/sdk.tar.gz" -C "$tmp/outer" || die "the download is not a tar.gz archive"
 installer="$(find "$tmp/outer" -maxdepth 1 -type f -name 'fbx*_fbxsdk_linux' | head -n 1)"
