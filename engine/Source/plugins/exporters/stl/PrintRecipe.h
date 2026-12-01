@@ -83,13 +83,14 @@ namespace PrintRecipe
   const double DEFAULT_MM_PER_UNIT = 914.4;
   const double DEFAULT_BED_MM = 256.0;
   const double DEFAULT_MARGIN_MM = 5.0;
-  // What a body height may make of a model unit. A human is about 2.1 units tall, the
-  // smallest gnome 1.3, the largest tauren 3.5: a wearer between 1.5 and 2.0 m gives 430 to
-  // 1490. Outside 300..1500 the measured height is not that of a character standing upright
-  // (a mount, a creature), or centimetres were typed for millimetres, and a set printed from
-  // it would be scrap.
-  const double MIN_BODY_MM_PER_UNIT = 300.0;
-  const double MAX_BODY_MM_PER_UNIT = 1500.0;
+  // What a body height may make of a model unit. A human is about 2.1 units tall, a gnome
+  // only 1.16 (measured on gnomemale_hd in the running program), the largest tauren about 3.5.
+  // The panel offers wearers of 80 to 230 cm, and every such wearer has to be usable on every
+  // playable race: 800 / 3.5 = 229 up to 2300 / 1.16 = 1983. Outside 200..2500 the measured
+  // height is not that of a character standing upright, and a set printed from it would be
+  // scrap. (Centimetres typed for millimetres are already refused by fit.body_mm's own range.)
+  const double MIN_BODY_MM_PER_UNIT = 200.0;
+  const double MAX_BODY_MM_PER_UNIT = 2500.0;
   // The engine's CharSlots end here (wow_enums.h: NUM_CHAR_SLOTS).
   const int SLOT_COUNT = 14;
 
@@ -147,8 +148,8 @@ namespace PrintRecipe
   //            refused outside MIN/MAX_BODY_MM_PER_UNIT; then the fine adjustment. The range
   //            is checked BEFORE the fine adjustment on purpose: it guards the body
   //            measurement against a model that is no upright character, while fine_pct
-  //            (itself held to 80..125) is the wearer's deliberate correction, so 1490 at
-  //            125 % gives 1862.5 and is used as asked.
+  //            (itself held to 80..125) is the wearer's deliberate correction, so 2490 at
+  //            125 % gives 3112.5 and is used as asked.
   //   faktor:  mmPerUnit, then the fine adjustment.
   // Returns false with a German sentence in *err when the measure the mode needs is missing
   // (not a positive finite number) or the result is out of range.

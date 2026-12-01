@@ -5,15 +5,20 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QSaveFile>
-#ifdef Q_OS_LINUX
 #include <QSettings>
 #include <QStandardPaths>
-
+#include <QTemporaryDir>
+#ifdef Q_OS_LINUX
 #include "LinuxPlatform.h"
 #endif
+
+#include "PrintPanel.h"
 
 #include "ExporterPlugin.h"
 #include "PluginManager.h"
@@ -154,6 +159,14 @@ QString ExportController::exportTo(WoWModel* model, int formatIndex, const QStri
 
   // Exporter-specific settings travel as named parameters (ExporterPlugin::setParameter). A
   // plugin that does not know the key ignores it, so every plugin gets every key.
+  //
+  // The plugin keeps every value it was ever given, and since 2.0 the STL exporter knows
+  // twelve more keys (exportPrint). An export from here must not inherit those of a print
+  // export that ran before it: each is reset to "" -- its default -- so this stays the export
+  // of 1.x, byte for byte.
+  for (const QString& key : PrintPanel::parameterKeys())
+    if (key != QLatin1String("print.height_mm"))
+      f.plugin->setParameter(key.toStdWString(), std::wstring());
   f.plugin->setParameter(L"print.height_mm", std::to_wstring(options_.printHeightMm));
 
   lastReport_.clear();
@@ -170,5 +183,100 @@ QString ExportController::exportTo(WoWModel* model, int formatIndex, const QStri
       f.filter.contains("fbx", Qt::CaseInsensitive))
     recordLastExport(path);
 
+  return QString();
+}
+
+int ExportController::printFormatIndex() const
+{
+  for (size_t i = 0; i < formats_.size(); ++i)
+    if (formats_[i].label.compare(QLatin1String("stl"), Qt::CaseInsensitive) == 0 ||
+        formats_[i].filter.contains(QLatin1String("*.stl"), Qt::CaseInsensitive))
+      return (int)i;
+  return -1;
+}
+
+QString ExportController::askPrintTarget(QWidget* parent, const QString& suggestedName)
+{
+  // Remembered on both systems: these are the user's own files, and the program folder (where
+  // a bare name would open the dialog on Windows) is the last place they belong.
+  QSettings dirs(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+  QString folder = dirs.value(QStringLiteral("dirs/print")).toString();
+#ifdef Q_OS_LINUX
+  folder = linuxplatform::dialogFolder(folder);
+#else
+  if (folder.isEmpty() || !QDir(folder).exists())
+    folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+#endif
+  const QString suggested = QDir(folder).filePath(suggestedName);
+  const QString title = QString::fromUtf8("Teile für den Druck exportieren");
+  // 3MF first: one file that a slicer and Formwerk open as one project with every part named.
+  const QString filter = QString::fromUtf8("3MF (*.3mf);;STL (*.stl)");
+#ifdef Q_OS_LINUX
+  const QString path = linuxplatform::saveFileName(parent, title, suggested + ".3mf", filter);
+#else
+  const QString path = QFileDialog::getSaveFileName(parent, title, suggested + ".3mf", filter);
+#endif
+  if (!path.isEmpty())
+    dirs.setValue(QStringLiteral("dirs/print"), QFileInfo(path).absolutePath());
+  return path;
+}
+
+QString ExportController::exportPrint(WoWModel* model, const QString& target,
+                                      const QMap<QString, QString>& parameters,
+                                      QJsonObject* report)
+{
+  if (report)
+    *report = QJsonObject();
+  lastReport_.clear();
+  if (!model)
+    return QObject::tr("Kein Modell geladen.");
+  const int index = printFormatIndex();
+  if (index < 0)
+    return QString::fromUtf8("Der STL-Exporter fehlt. Liegt er im Ordner \"plugins\" neben "
+                             "der Anwendung?");
+  ExporterPlugin* plugin = formats_[index].plugin;
+
+  // A measurement writes only <base>.teile.json, into a folder of its own that goes away
+  // with this function.
+  QTemporaryDir scratch;
+  QString path = target;
+  QMap<QString, QString> values = parameters;
+  if (path.isEmpty()) {
+    if (!scratch.isValid())
+      return QString::fromUtf8("Für die Messung ließ sich kein temporärer Ordner anlegen.");
+    path = scratch.filePath(QStringLiteral("vorschau.3mf"));
+    values.insert(QStringLiteral("out.dry_run"), QStringLiteral("1"));
+  }
+
+  // Geometry only, as the old print button did: STL and 3MF carry no skeleton and no motion.
+  plugin->setExportOptions(true, false, false, false);
+  plugin->setAnimationsToExport(std::vector<int>());
+  for (const QString& key : PrintPanel::parameterKeys()) {
+    QString value = values.value(key);
+    // The one key that has no empty default (PrintRecipe.h): the height of 1.x.
+    if (key == QLatin1String("print.height_mm") && value.isEmpty())
+      value = QString::number(options_.printHeightMm);
+    plugin->setParameter(key.toStdWString(), value.toStdWString());
+  }
+
+  if (!plugin->exportModel(model, QDir::toNativeSeparators(path).toStdWString())) {
+    const QString why = QString::fromStdWString(plugin->lastError());
+    return why.isEmpty() ? QObject::tr("Export fehlgeschlagen (kein Grund gemeldet).") : why;
+  }
+  lastReport_ = QString::fromStdWString(plugin->lastReport());
+
+  // The parts report lies next to the target, named after it.
+  const QFileInfo info(path);
+  QFile file(info.absoluteDir().filePath(info.completeBaseName() + ".teile.json"));
+  if (!file.open(QIODevice::ReadOnly))
+    return QString::fromUtf8("Der Export lief, aber sein Teilebericht fehlt: %1")
+             .arg(QDir::toNativeSeparators(file.fileName()));
+  QJsonParseError parseError;
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+  if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+    return QString::fromUtf8("Der Teilebericht des Exports ist nicht lesbar: %1")
+             .arg(QDir::toNativeSeparators(file.fileName()));
+  if (report)
+    *report = doc.object();
   return QString();
 }

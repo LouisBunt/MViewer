@@ -327,8 +327,10 @@ void SourceDialog::pickCacheDir()
     QFileDialog::ShowDirsOnly);
   if (picked.isEmpty())
     return;
-  // A non-empty folder gets a subfolder of its own: "Leeren" deletes the cache folder
-  // wholesale, and whatever else lived in the picked folder must not go with it.
+  // A non-empty folder gets a subfolder of its own. "Leeren" deletes only MViewer's own files
+  // (the entries under <cache>/wow and complete-build.txt), and a folder that also holds other
+  // files keeps its marker and stays the cache -- but the user's files should never sit next to
+  // the cache in the first place.
   const QString dir = gamesource::cacheDirFor(picked);
   const QString problem = gamesource::cacheDirProblem(dir);
   if (!problem.isEmpty()) {

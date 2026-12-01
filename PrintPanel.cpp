@@ -1104,6 +1104,7 @@ void PrintPanel::setReport(const QJsonObject& report)
   // An answer has come, whatever is in it; the rows stop saying "wird ermittelt".
   pending_ = false;
   attempted_ = true;
+  measureError_.clear();
 
   QVector<Part> parts;
   hints_.clear();
@@ -1138,6 +1139,7 @@ void PrintPanel::clearSizes()
     r.measure = Measure();
   figure_ = Measure();
   hints_.clear();
+  measureError_.clear();
 }
 
 void PrintPanel::applyReport(const QVector<Part>& parts, bool adds)
@@ -1299,7 +1301,11 @@ void PrintPanel::refresh()
 
   QString advice;
   bool warn = false;
-  if (mode_ == Figure) {
+  if (!measureError_.isEmpty()) {
+    // The reason the sizes above are missing comes first: nothing else can be judged.
+    warn = true;
+    advice = measureError_;
+  } else if (mode_ == Figure) {
     // A figure has no row to carry the advice; it is one part, and says so.
     if (figureVerdict_ == TooLarge) {
       warn = true;
@@ -1380,6 +1386,16 @@ void PrintPanel::setNotice(const QString& text, bool error)
   // of a button. It must not move the page: the user is typing at the top, and every change
   // there asks again.
   const bool answersPreview = pending_;
+  if (answersPreview && error && !text.isEmpty()) {
+    // Shown next to the rows it explains, not far below them: the user is looking at the
+    // pieces and the settings, and a refused scale (a body height the exporter will not take)
+    // would otherwise read as "Größe nicht ermittelt" with no reason in sight.
+    pending_ = false;
+    clearSizes();
+    measureError_ = text;
+    refresh();
+    return;
+  }
   const bool news = text != notice_->text() || (error && !text.isEmpty()) != noticeError_;
   noticeError_ = error && !text.isEmpty();
   notice_->setText(text);
@@ -1397,14 +1413,18 @@ void PrintPanel::setNotice(const QString& text, bool error)
   if (text.isEmpty() || answersPreview || !news)
     return;
   // The buttons sit at the end of a scrolling page; a message that appears just below the
-  // fold has not been given.
-  QTimer::singleShot(0, this, [this]() {
+  // fold has not been given. Once at once and once more a moment later: a long notice wraps
+  // onto more lines, and the page grows by them only after the layouts of every level above
+  // have caught up -- the first pass alone left its last lines under the edge.
+  const auto reveal = [this]() {
     for (QWidget* p = parentWidget(); p; p = p->parentWidget())
       if (auto* area = qobject_cast<QScrollArea*>(p)) {
         area->ensureWidgetVisible(notice_, 0, met::sp(met::Edge));
         break;
       }
-  });
+  };
+  QTimer::singleShot(0, this, reveal);
+  QTimer::singleShot(150, this, reveal);
 }
 
 QString PrintPanel::noticeText() const
@@ -1653,6 +1673,7 @@ void PrintPanel::firePreview()
   // inside the emit, and its answer must not be overwritten with "wird ermittelt".
   pending_ = true;
   attempted_ = true;
+  measureError_.clear();
   refresh();
   emit previewRequested();
 }

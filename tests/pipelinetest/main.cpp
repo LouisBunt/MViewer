@@ -19,6 +19,7 @@
 //                              there for a look in a slicer
 //
 // Exit code = number of failing checks, so a plain shell/CI check works.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -539,19 +540,28 @@ void testScale()
   CHECK(PrintRecipe::mmPerUnit(r, 99.0, 2.1, f, &err) && nearly(f, 1750.0 / 2.1, 1e-9));
   // No body to measure, or a measure that is no upright character, is refused.
   CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 0.0, f, &err) && contains(err, "Charakter laden"));
-  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 1.1, f, &err) && contains(err, "300 bis 1500"));  // 1591
-  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 6.0, f, &err) && contains(err, "300 bis 1500"));  // 292
-  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 1500.0, f, &err));                         // edge
-  // The refusal speaks German numbers: "1,1 Einheiten", a scale of 1591.
-  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 1.1, f, &err) && contains(err, "von 1,1 Einheiten")
-        && contains(err, "von 1591 mm je Einheit") && !contains(err, "1.1 "));
+  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 0.6, f, &err) && contains(err, "200 bis 2500"));  // 2917
+  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 9.0, f, &err) && contains(err, "200 bis 2500"));  // 194
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 2500.0, f, &err));                         // edge
+  // Every wearer the panel offers (80..230 cm) fits every playable race: a gnome measures
+  // 1.16 units, the largest tauren about 3.5. A gnome at 180 cm was refused before 2.0.0.
+  r.bodyMm = 1800;
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1.16, f, &err) && nearly(f, 1800.0 / 1.16, 1e-9));
+  r.bodyMm = 2300;
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1.16, f, &err));
+  r.bodyMm = 800;
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 3.5, f, &err));
+  r.bodyMm = 1750;
+  // The refusal speaks German numbers: "0,6 Einheiten", a scale of 2917.
+  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 0.6, f, &err) && contains(err, "von 0,6 Einheiten")
+        && contains(err, "von 2917 mm je Einheit") && !contains(err, "0.6 "));
   // The range guards the body measurement; the fine adjustment comes after it and is used as
-  // asked, even past 1500 (1490 at 125 %).
+  // asked, even past 2500 (2490 at 125 %).
   r.finePct = 125;
-  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 1490.0, f, &err) && nearly(f, 1862.5, 1e-9));
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 2490.0, f, &err) && nearly(f, 3112.5, 1e-9));
   r.finePct = 80;
-  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 310.0, f, &err) && nearly(f, 248.0, 1e-9));
-  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 290.0, f, &err));  // before the fine step: 290
+  CHECK(PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 210.0, f, &err) && nearly(f, 168.0, 1e-9));
+  CHECK(!PrintRecipe::mmPerUnit(r, 2.0, 1750.0 / 190.0, f, &err));  // before the fine step: 190
   r.finePct = 100;
 
   // faktor: as given, then the fine adjustment.
@@ -993,6 +1003,69 @@ void testSetInPieces(const std::string& folder)
   CHECK(str(onlyBody.at(0).toObject().value("slot")) == "koerper");
 }
 
+// Both gloves in one merged mesh are two parts, left and right, each with its own size: as
+// one part a pair spans the body, and an orc's gloves came out "44 x 154 x 46 cm". A merged
+// piece that crosses the middle (a belt) stays one. The order is the same on every run:
+// by slot, left before right, whatever order the parts were met in.
+void testMergedPairs()
+{
+  PrintPipeline::Input in;
+  in.modelName = "humanmale_hd";
+  in.character = true;
+  in.bodyShown = true;
+  in.bodyHeightUnits = 1.8;
+  const size_t hands = PrintPipeline::partFor(in, PrintPipeline::Merged, 8, PartsReport::Middle,
+                                              4711, "");
+  const size_t belt = PrintPipeline::partFor(in, PrintPipeline::Merged, 3, PartsReport::Middle,
+                                             4712, "");
+  add(in, PrintPipeline::partFor(in, PrintPipeline::Body, -1, PartsReport::Middle, 0, ""),
+      box(glm::vec3(-0.2f, -0.15f, 0.0f), glm::vec3(0.2f, 0.15f, 1.8f)));
+  add(in, hands, box(glm::vec3(-0.05f, -0.4f, 0.8f), glm::vec3(0.05f, -0.3f, 0.95f)));  // right
+  add(in, hands, box(glm::vec3(-0.05f, 0.3f, 0.8f), glm::vec3(0.05f, 0.4f, 0.95f)));    // left
+  add(in, belt, box(glm::vec3(-0.22f, -0.17f, 0.9f), glm::vec3(0.22f, 0.17f, 1.0f)));
+  Params p;
+  p[L"fit.mode"] = L"koerper";
+  p[L"fit.body_mm"] = L"1800";
+  p[L"parts.mode"] = L"teile";
+  const double f = 1800.0 / 1.8;
+
+  MemFiles files;
+  PrintPipeline::Outcome out;
+  CHECK(PrintPipeline::run(in, recipeOf(p), target("Paar.stl"), files, out));
+  const std::vector<std::string> want = {
+    "Paar_01_guertel.stl", "Paar_02_haende.stl", "Paar_03_haende.stl", "Paar.teile.json" };
+  CHECK(out.files == want);
+  const QJsonArray parts = json(files.data["Paar.teile.json"]).value("teile").toArray();
+  CHECK(parts.size() == 3);
+  if (parts.size() != 3)
+    return;
+  const QJsonObject beltPart = parts.at(0).toObject(), left = parts.at(1).toObject(),
+                    right = parts.at(2).toObject();
+  CHECK(str(beltPart.value("seite")) == "mitte");
+  CHECK(nearly(sizeOf(beltPart).y, 0.34 * f, 1e-3));
+  CHECK(str(left.value("objekt")) == "H\xC3\xA4nde links \xE2\x80\x93 Item 4711");
+  CHECK(str(right.value("objekt")) == "H\xC3\xA4nde rechts \xE2\x80\x93 Item 4711");
+  CHECK(str(left.value("seite")) == "links" && str(right.value("seite")) == "rechts");
+  CHECK(left.value("slotNr").toInt() == 8 && right.value("itemId").toInt() == 4711);
+  CHECK(nearly(sizeOf(left).y, 0.1 * f, 1e-3) && nearly(sizeOf(right).y, 0.1 * f, 1e-3));
+
+  // The same input with its parts met in another order gives the same files.
+  PrintPipeline::Input turned = in;
+  std::reverse(turned.parts.begin(), turned.parts.end());
+  turned.order.clear();
+  MemFiles again;
+  PrintPipeline::Outcome out2;
+  CHECK(PrintPipeline::run(turned, recipeOf(p), target("Paar.stl"), again, out2));
+  CHECK(out2.files == want);
+  CHECK(again.data == files.data);
+
+  // In one piece nothing is split: the figure is one part.
+  p[L"parts.mode"] = L"eins";
+  MemFiles one;
+  CHECK(PrintPipeline::run(in, recipeOf(p), target("Paar.stl"), one, out));
+  CHECK(json(one.data["Paar.teile.json"]).value("teile").toArray().size() == 1);
+}
+
 void testWithoutWall()
 {
   // Pieces without a wall are said to be what they are.
@@ -1265,6 +1338,7 @@ int main(int argc, char** argv)
   testRefine();
   testLoneModels();
   testDryRun();
+  testMergedPairs();
   testRefusals();
   testReadBack();
   testGermanNumbers();

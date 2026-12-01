@@ -123,8 +123,10 @@ inline int rCard() { return ui::px(8); }
 inline int browserMin() { return ui::px(240); }
 inline int browserDef() { return ui::px(272); }
 inline int browserMax() { return ui::px(420); }
-inline int inspectorMin() { return ui::px(300); }
-inline int inspectorDef() { return ui::px(340); }
+// The inspector's five tabs (2.0 added "Druck") need about 382 px at the tab padding below;
+// narrower, the strip would clip its own labels.
+inline int inspectorMin() { return ui::px(350); }
+inline int inspectorDef() { return ui::px(384); }
 inline int inspectorMax() { return ui::px(480); }
 inline int canvasMin()    { return ui::px(560); }
 

@@ -42,6 +42,7 @@
 #include "LinuxPlatform.h"
 #endif
 #include "MainWindow.h"
+#include "SafeStart.h"
 #include "MVLinkCode.h"
 #include "SourceDialog.h"
 #include "WowheadDressingRoom.h"
@@ -323,6 +324,13 @@ void MenuController::modelChanged()
   if (!character)
     return;
 
+  // The figure the item browser dresses when nothing is loaded: the character used last, so
+  // someone who always works on a female blood elf does not get the orc back each time.
+  if (character->gamefile && character->gamefile->fileDataId() > 0) {
+    QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("itembrowser/mannequin"), character->gamefile->fileDataId());
+  }
+
   // Reflect the model's actual flags rather than whatever was checked for the last one.
   const bool state[] = { character->cd.showUnderwear, character->cd.showEars,
                          character->cd.showHair, character->cd.showFacialHair,
@@ -454,15 +462,35 @@ void MenuController::applyPreset(int index)
 // --- item browser -------------------------------------------------------------
 
 // The default display body. 917116 is the male orc the rest of the app already uses as
-// its fallback model, so nothing new has to ship for this.
+// its fallback model, so nothing new has to ship for this. Since 2.0 it is only the fallback:
+// the character loaded last is remembered (modelChanged) and used first.
 static const uint kMannequinFileId = 917116u;
+
+// The most a Wowhead page may weigh before the fetch gives up on it.
+static const qint64 kWowheadMaxBytes = 5 * 1024 * 1024;
 
 WoWModel* MenuController::ensureMannequin()
 {
   if (WoWModel* m = characterModel())
     return m;
 
-  GameFile* f = GAMEDIRECTORY.getFile(kMannequinFileId);
+  GameFile* f = nullptr;
+  {
+    const QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    const uint last = settings.value(QStringLiteral("itembrowser/mannequin"), 0u).toUInt();
+    if (last != 0u && last != kMannequinFileId)
+      f = GAMEDIRECTORY.getFile(last);
+  }
+  if (f) {
+    emit loadFileRequested(f);
+    if (WoWModel* m = characterModel())
+      return m;
+    // The remembered file is no character any more (another client, another listfile):
+    // the orc, as before.
+    trace("mannequin: the remembered figure is not a character -- using the default");
+  }
+
+  f = GAMEDIRECTORY.getFile(kMannequinFileId);
   if (!f) {
     trace("mannequin: default character model not in this client");
     return nullptr;
@@ -552,14 +580,29 @@ std::vector<int> MenuController::fetchWowheadItemIds(const QString& url, QString
     }
   }
 
+  // Only ever Wowhead, and always over https: the address is checked as the QUrl that goes
+  // into the request, not as the text it came from (SafeStart.h).
+  const QUrl target = safestart::wowheadUrlFromInput(url);
+  if (!target.isValid()) {
+    *error = tr("Das ist keine Adresse von wowhead.com.");
+    return ids;
+  }
+
   QNetworkAccessManager net;
-  QNetworkRequest req{QUrl(url)};
+  QNetworkRequest req{target};
   // Wowhead answers a bare Qt user agent with a challenge page rather than the item list.
   req.setHeader(QNetworkRequest::UserAgentHeader,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) betterModelViewer");
   req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
 
   QScopedPointer<QNetworkReply> reply(net.get(req));
+  // An outfit page is a few hundred kilobytes. Anything past the cap is not one, and is not
+  // kept in memory to find that out.
+  connect(reply.data(), &QNetworkReply::downloadProgress, reply.data(),
+          [&reply](qint64 received, qint64) {
+            if (received > kWowheadMaxBytes)
+              reply->abort();
+          });
 
   // Synchronous on purpose: this runs from a modal action and there is nothing useful to
   // do meanwhile. The timer means a silent server never hangs the window.
@@ -576,8 +619,18 @@ std::vector<int> MenuController::fetchWowheadItemIds(const QString& url, QString
     *error = tr("Zeitüberschreitung beim Abruf von Wowhead.");
     return ids;
   }
+  if (reply->bytesAvailable() > kWowheadMaxBytes ||
+      (reply->error() == QNetworkReply::OperationCanceledError)) {
+    *error = tr("Die Antwort von Wowhead war zu groß für eine Outfit-Seite.");
+    return ids;
+  }
   if (reply->error() != QNetworkReply::NoError) {
     *error = tr("Abruf fehlgeschlagen: %1").arg(reply->errorString());
+    return ids;
+  }
+  // Redirects are followed; where they ended has to be Wowhead too.
+  if (!safestart::isWowheadUrl(reply->url())) {
+    *error = tr("Wowhead hat auf eine fremde Adresse umgeleitet.");
     return ids;
   }
 
@@ -691,13 +744,31 @@ void MenuController::startWowheadFetch(const QString& url, const QString& label)
   if (activeReply_)
     activeReply_->abort();
 
-  QNetworkRequest req{QUrl(url)};
+  // Checked as the QUrl that goes into the request (SafeStart.h); http:// and a missing
+  // scheme become https.
+  const QUrl target = safestart::wowheadUrlFromInput(url);
+  if (!target.isValid()) {
+    const QString why = tr("Das ist keine Adresse von wowhead.com.");
+    win_->setPathLabel(why);
+    QMessageBox::warning(win_, label, why);
+    return;
+  }
+
+  QNetworkRequest req{target};
   req.setHeader(QNetworkRequest::UserAgentHeader,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) betterModelViewer");
   req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
 
   QNetworkReply* reply = net_.get(req);
   activeReply_ = reply;
+  // The size cap, as in fetchWowheadItemIds. The flag tells the finished handler that the
+  // abort was this and not the timeout.
+  connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
+    if (received > kWowheadMaxBytes && !reply->property("tooLarge").toBool()) {
+      reply->setProperty("tooLarge", true);
+      reply->abort();
+    }
+  });
   win_->setPathLabel(tr("Wowhead wird abgefragt …"));
   trace("wowhead fetch started: " + url);
 
@@ -712,8 +783,17 @@ void MenuController::startWowheadFetch(const QString& url, const QString& label)
       activeReply_ = nullptr;
     reply->deleteLater();
 
+    if (reply->error() == QNetworkReply::NoError && !safestart::isWowheadUrl(reply->url())) {
+      const QString why = tr("Wowhead hat auf eine fremde Adresse umgeleitet.");
+      trace("wowhead fetch FAILED: redirected to " + reply->url().host());
+      win_->setPathLabel(why);
+      QMessageBox::warning(win_, tr("Wowhead-Import"), why);
+      return;
+    }
     if (reply->error() != QNetworkReply::NoError) {
-      const QString why = reply->error() == QNetworkReply::OperationCanceledError
+      const QString why = reply->property("tooLarge").toBool()
+        ? tr("Die Antwort von Wowhead war zu groß für eine Outfit-Seite.")
+        : reply->error() == QNetworkReply::OperationCanceledError
         ? tr("Zeitüberschreitung beim Abruf von Wowhead.")
         : tr("Abruf fehlgeschlagen: %1").arg(reply->errorString());
       trace("wowhead fetch FAILED: " + why);
@@ -864,6 +944,34 @@ void MenuController::showSet(int setId, bool keepEquipment)
   win_->setPathLabel(keepEquipment
     ? tr("Set: %1 — %2 Teile hinzugefügt").arg(row[0]).arg(applied)
     : tr("Set: %1 — %2 Teile").arg(row[0]).arg(applied));
+}
+
+void MenuController::showPieces(const QVector<catalog::Piece>& pieces, bool keep,
+                                const QString& title)
+{
+  WoWModel* m = ensureMannequin();
+  if (!m) {
+    QMessageBox::warning(win_, tr("Set anzeigen"),
+                         tr("Es konnte keine Figur geladen werden, auf der das Set "
+                            "dargestellt werden kann."));
+    return;
+  }
+
+  // One refresh for the whole set, and one notice that says what did not fit (the status
+  // bar, wired in main). equipBatch takes the rest off itself when keep is false -- but not
+  // when none of the pieces can be put on, so the figure is never left bare by a set that
+  // does not apply to it.
+  std::vector<EquipRequest> requests;
+  requests.reserve((size_t)pieces.size());
+  for (const catalog::Piece& p : pieces)
+    if (p.itemId > 0)
+      requests.push_back({ p.itemId, p.modifierId });
+  win_->characterPanel()->equipBatch(requests, keep);
+  modelChanged();
+  if (!title.isEmpty())
+    win_->setPathLabel(title);
+  trace(QString("set applied: %1 (%2 pieces, keep=%3)")
+          .arg(title).arg(pieces.size()).arg(keep ? 1 : 0));
 }
 
 void MenuController::toggleGrid()

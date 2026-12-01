@@ -238,6 +238,65 @@ void CharDetails::chooseForOptionsWithoutChoice()
     model_->refresh();
 }
 
+bool CharDetails::dropCreatureLooks()
+{
+  if (!model_)
+    return false;
+
+  // Snapshot, as above: set() can modify choicesPerOptionMap_.
+  const std::vector<std::pair<uint, std::vector<uint> > > opts(choicesPerOptionMap_.begin(), choicesPerOptionMap_.end());
+
+  bool changed = false;
+  batchUpdate_ = true;
+  for (const auto & c : opts)
+  {
+    const uint current = get(c.first);
+    if (current == 0 || isChoiceAvailable(current) || !isChoiceAvailable(current, true))
+      continue;
+
+    uint replacement = 0;
+    for (const uint choiceID : c.second)
+    {
+      if (isChoiceAvailable(choiceID))
+      {
+        replacement = choiceID;
+        break;
+      }
+    }
+    if (replacement != 0)
+    {
+      set(c.first, replacement);
+    }
+    else
+    {
+      // Nothing else to offer: back to no choice at all, which is what reset() leaves such
+      // an option with while the switch is off. set(option, 0) would look up elements of a
+      // choice 0 and log an error for each.
+      currentCustomization_.erase(c.first);
+      customizationElementsPerOption_.erase(c.first);
+    }
+    changed = true;
+  }
+
+  // The choices left in place may have acted through one that is gone (an eye colour
+  // through the eye shape): applying each again drops what it took from it.
+  if (changed)
+  {
+    const std::map<uint, uint> remaining = currentCustomization_;
+    for (const auto & r : remaining)
+      set(r.first, r.second);
+  }
+  batchUpdate_ = false;
+
+  if (changed)
+  {
+    CharDetailsEvent event(this, CharDetailsEvent::CHOICE_LIST_CHANGED);
+    notify(event);
+    model_->refresh();
+  }
+  return changed;
+}
+
 void CharDetails::randomise()
 {
   // Pick a random AVAILABLE choice for every customization option. isChoiceAvailable
@@ -477,7 +536,12 @@ void CharDetails::readRaceForRequirements(int raceID)
 
 bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
 {
-  if (!meetsRequirement(chrCustomizationChoiceID))
+  return isChoiceAvailable(chrCustomizationChoiceID, SHOW_CREATURE_LOOKS_);
+}
+
+bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID, bool showCreatureLooks) const
+{
+  if (!meetsRequirement(chrCustomizationChoiceID, showCreatureLooks))
     return false;
 
   // A choice all of whose elements wait for another choice does nothing unless one of those
@@ -489,12 +553,17 @@ bool CharDetails::isChoiceAvailable(uint chrCustomizationChoiceID) const
     return true;
 
   for (const uint related : it->second)
-    if (meetsRequirement(related))
+    if (meetsRequirement(related, showCreatureLooks))
       return true;
   return false;
 }
 
 bool CharDetails::meetsRequirement(uint chrCustomizationChoiceID) const
+{
+  return meetsRequirement(chrCustomizationChoiceID, SHOW_CREATURE_LOOKS_);
+}
+
+bool CharDetails::meetsRequirement(uint chrCustomizationChoiceID, bool showCreatureLooks) const
 {
   const auto it = choiceReq_.find(chrCustomizationChoiceID);
   if (it == choiceReq_.end())
@@ -521,7 +590,7 @@ bool CharDetails::meetsRequirement(uint chrCustomizationChoiceID) const
   //
   // The tables do not say what the bits of ReqType mean; this reading rests on which rows
   // carry which value in build 12.1.5.
-  if (!req.forPlayers && playerRace_ && !SHOW_CREATURE_LOOKS_)
+  if (!req.forPlayers && playerRace_ && !showCreatureLooks)
     return false;
 
   // 3. Race gating: RaceMasks lists the races a choice is for (RaceMask.h). On the models

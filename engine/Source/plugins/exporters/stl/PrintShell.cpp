@@ -128,13 +128,46 @@ namespace
     }
   }
 
-  void say(std::string* warn, const std::string& label, size_t count, const std::string& rest)
+  std::string counted(size_t count, const char* one, const char* many)
   {
-    if (!warn || count == 0)
+    return std::to_string(count) + " " + (count == 1 ? one : many);
+  }
+
+  // The report is read by a cosplayer, not by a mesh specialist. Small flaws of the game
+  // model that every slicer mends on loading go into one plain sentence, with the counts in
+  // brackets for whoever wants them; only what really will not print gets a sentence of its
+  // own.
+  void tell(std::string* warn, size_t thinned, size_t turned, size_t noDirection,
+            size_t oddEdges, size_t emptyParts)
+  {
+    if (!warn)
       return;
-    if (!warn->empty())
-      *warn += " ";
-    *warn += label + ": " + std::to_string(count) + rest;
+    std::vector<std::string> flaws;
+    if (oddEdges > 0)
+      flaws.push_back(counted(oddEdges, "Kante", "Kanten") + " nicht sauber geschlossen");
+    if (thinned > 0)
+      flaws.push_back("an " + counted(thinned, "Stelle", "Stellen")
+                      + " d\xC3\xBC" "nnere Wand, weil das Teil dort eng gebogen ist");
+    if (turned > 0)
+      flaws.push_back(counted(turned, "Dreieck", "Dreiecke") + " der Innenwand verdreht");
+    if (noDirection > 0)
+      flaws.push_back(counted(noDirection, "Punkt", "Punkte") + " ohne Wand");
+    std::string out;
+    if (!flaws.empty())
+    {
+      out = "Kleine Fehler im Spielmodell (";
+      for (size_t k = 0; k < flaws.size(); k++)
+        out += (k ? ", " : "") + flaws[k];
+      out += "). Der Slicer repariert so etwas meist selbst.";
+    }
+    if (emptyParts > 0)
+    {
+      if (!out.empty())
+        out += " ";
+      out += counted(emptyParts, "Stelle ist", "Stellen sind")
+             + " eine doppelte Haut ohne Inneres; davon druckt der Slicer nichts.";
+    }
+    *warn = out;
   }
 }
 
@@ -391,16 +424,12 @@ bool offsetShell(std::vector<glm::vec3>& v, std::vector<uint32_t>& i, float wall
       if (!openPart[part] && !oneSided[part] && sixfold[part] < 0.0)
         std::swap(idx[f * 3 + 1], idx[f * 3 + 2]);
     }
-    const std::string emptyLabel = "Geschlossene Teile ohne nennenswerten Rauminhalt";
-    const std::string emptyRest =
-      " (zwei Seiten einer Haut liegen dort aufeinander; ein Slicer druckt davon nichts).";
-
     if (rimEdges == 0)
     {
       // Nothing is open, so there is no wall to build. What was dropped or turned stays so;
       // if nothing was, the list is the one that came in.
       i.swap(idx);
-      say(warn, emptyLabel, emptyParts, emptyRest);
+      tell(warn, 0, 0, 0, 0, emptyParts);
       return true;
     }
 
@@ -550,13 +579,7 @@ bool offsetShell(std::vector<glm::vec3>& v, std::vector<uint32_t>& i, float wall
     v.swap(points);
     i.swap(out);
 
-    say(warn, "Eckpunkte mit schmalerer Wand als verlangt", thinned,
-        " (das Teil ist dort enger gebogen, als die Wand dick ist).");
-    say(warn, "Dreiecke der zweiten Wand, die verkehrt herum liegen", stillTurned, ".");
-    say(warn, "Eckpunkte ohne erkennbare Richtung und darum ohne Wand", noDirection, ".");
-    say(warn, "Kanten mit mehr als zwei oder gegeneinander gedrehten Dreiecken", oddEdges,
-        " (dort ist der Rand nicht sauber geschlossen).");
-    say(warn, emptyLabel, emptyParts, emptyRest);
+    tell(warn, thinned, stillTurned, noDirection, oddEdges, emptyParts);
     return true;
   }
   catch (const std::bad_alloc&)

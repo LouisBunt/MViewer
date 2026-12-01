@@ -7,6 +7,9 @@
 #include <QString>
 #include <vector>
 
+#include <QVector>
+
+#include "Catalog.h"
 #include "GameSource.h"
 
 class CharInfos;
@@ -182,6 +185,10 @@ public slots:
   // with a note rather than showing nothing.
   void showItem(int itemId, bool standalone);
   void showSet(int setId, bool keepEquipment);
+  // From the item browser (2.0): a whole set, resolved to one piece per slot with the tint of
+  // the chosen variant, put on in one go (CharacterPanel::equipBatch). keep leaves what is
+  // worn; otherwise the set replaces it. title names the set in the title bar.
+  void showPieces(const QVector<catalog::Piece>& pieces, bool keep, const QString& title);
 
   // Item ids out of a Wowhead outfit or transmog-set page. Those are rendered
   // server-side, so the list is simply in the HTML. Empty with `error` set on failure.

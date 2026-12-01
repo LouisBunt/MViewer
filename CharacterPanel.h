@@ -110,6 +110,11 @@ public:
 
   void randomise();
 
+  // The "NPC-Aussehen anbieten" switch: offers the looks the game gives only to creatures,
+  // for every character, and remembers the choice in the settings. Refreshes the loaded
+  // character the way CharDetails::setShowCreatureLooks asks (see there). Off by default.
+  void setShowCreatureLooks(bool on);
+
   // Public so the armory import can run the same check: it applies customizations
   // through CharDetails directly rather than through this panel's pickers.
   //
@@ -163,6 +168,7 @@ private:
   QLabel* equipHeader_ = nullptr;
   QLabel* tabardHeader_ = nullptr;
   QCheckBox* dhMode_ = nullptr;
+  QCheckBox* creatureLooks_ = nullptr;
   QLabel* geosetHeader_ = nullptr;
   QVBoxLayout* geosetRows_ = nullptr;
   QVBoxLayout* tabardRows_ = nullptr;

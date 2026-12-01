@@ -957,9 +957,17 @@ void testPreview()
   panel.requestPreview();
   wait(kSettle);
   CHECK(previews == 6 && panel.isMeasuring());
+  const QString before = panel.noticeText();
   panel.setNotice(u("Der STL-Exporter fehlt."), true);
   CHECK(!panel.isMeasuring());
   CHECK(panel.pieceText(CS_BELT) == u("Gürtel · Größe nicht ermittelt"));
+  // The reason stands under the rows it explains, not under the buttons far below: a
+  // refused body height used to read "Größe nicht ermittelt" with no reason in sight.
+  CHECK(panel.adviceText() == u("Der STL-Exporter fehlt."));
+  CHECK(panel.noticeText() == before);
+  // A report that comes takes the reason away.
+  panel.setReport(QJsonObject());
+  CHECK(!panel.adviceText().contains(u("STL-Exporter")));
 
   // New pieces are measured; pieces without a part of their own are not worth a run.
   panel.setPieces({{CS_HEAD, 900201, u("Glutgladiatorenhelm"), PrintPanel::OwnModel}});
@@ -1252,7 +1260,7 @@ void testNoticeScroll()
   int previews = 0;
   QObject::connect(panel, &PrintPanel::previewRequested, [&]() {
     ++previews;
-    panel->setNotice(u("Maßstab %1 mm je Einheit liegt außerhalb 300–1500.").arg(1800 + previews),
+    panel->setNotice(u("Maßstab %1 mm je Einheit liegt außerhalb 200–2500.").arg(1800 + previews),
                      true);
   });
   wait(kSettle);

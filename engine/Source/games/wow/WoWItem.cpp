@@ -60,6 +60,10 @@ void WoWItem::setId(int id)
   if (id != id_)
   {
     id_ = id;
+    // The tints belong to the item: kept across items, setModifierId() could find a modifier
+    // of the slot's previous item and show its look (an import that names a tint the new item
+    // lacks).
+    modifierIdDisplayMap_.clear();
 
     if (id_ == 0)
     {

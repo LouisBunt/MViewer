@@ -69,6 +69,7 @@ set(headers animated.h
       dbdfile.h
       ddslib.h
       displayable.h
+      FileBounds.h
       FileTreeItem.h
       globalvars.h
       HardDriveFile.h

@@ -982,6 +982,37 @@ void testRunCliTimeout(const QString& root)
   CHECK(clock.elapsed() < 5000);
 }
 
+// Points the temporary folder (and so runCli's log file) at a folder of the test's own while
+// it lives, for this process and every child it starts.
+class TempHere
+{
+public:
+  explicit TempHere(const QString& folder)
+  {
+    QDir().mkpath(folder);
+    for (int i = 0; i < 3; i++) {
+      wasSet_[i] = qEnvironmentVariableIsSet(kNames[i]);
+      before_[i] = qgetenv(kNames[i]);
+      qputenv(kNames[i], QFile::encodeName(QDir::toNativeSeparators(folder)));
+    }
+  }
+  ~TempHere()
+  {
+    for (int i = 0; i < 3; i++) {
+      if (wasSet_[i])
+        qputenv(kNames[i], before_[i]);
+      else
+        qunsetenv(kNames[i]);
+    }
+  }
+
+private:
+  static const char* const kNames[3];
+  QByteArray before_[3];
+  bool wasSet_[3] = { false, false, false };
+};
+const char* const TempHere::kNames[3] = { "TMPDIR", "TEMP", "TMP" };
+
 // A tool still at work when MViewer closes goes on working: Formwerk would drop the import
 // the moment it ended. The middle process here is a whole application -- it runs the tool,
 // gets kStillRunning back and quits at once, the way a user closes MViewer after reading
@@ -992,6 +1023,10 @@ void testRunCliOutlivesApplication(const QString& root)
   // The middle application leaves the QProcess of its tool behind on purpose (deleting it
   // would kill the tool). A sanitizer build would count that as a leak and change its exit
   // code, so leak detection is off for it.
+  // The middle application ends before its tool, so nobody is left to remove the tool's log:
+  // it goes into the test's own folder, not into the system's temporary folder, where every
+  // run of this test used to leave one more.
+  TempHere temp(root + "/temp-verlassen");
   const bool asanSet = qEnvironmentVariableIsSet("ASAN_OPTIONS");
   const QByteArray asan = qgetenv("ASAN_OPTIONS");
   qputenv("ASAN_OPTIONS", asan.isEmpty() ? QByteArray("detect_leaks=0") : asan + ":detect_leaks=0");
@@ -1053,6 +1088,58 @@ void testRunCliTidiesUp(const QString& root)
     else
       qunsetenv(names[i]);
   }
+}
+
+// MViewer runs the tool from a thread of its own, which ends as soon as runCli returns. A
+// tool that outlives the wait must still be tidied up when it ends: its log removed and, on
+// Linux, its process reaped. Before 2.0.0 the process stayed with the finished thread, never
+// heard of its own end, and every slow hand-over left a log file and a zombie behind.
+void testRunCliFromThread(const QString& root)
+{
+  const QString temp = root + "/temp-faden";
+  TempHere here(temp);
+  CHECK(QDir::cleanPath(QDir::tempPath()) == QDir::cleanPath(temp));
+  const QDir::Filters all = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+
+  const QString done = root + "/faden-fertig.txt";
+  handover::RunResult r;
+  r.started = false;
+  r.exitCode = handover::kNoExitCode;
+  QThread* worker = QThread::create([&r, done]() {
+    r = handover::runCli(QCoreApplication::applicationFilePath(),
+                         QStringList() << "--child" << "sleep" << "800" << done, 100);
+  });
+  worker->start();
+  QElapsedTimer clock;
+  clock.start();
+  while (!worker->isFinished() && clock.elapsed() < 10000)
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+  CHECK(worker->wait(10000));
+  delete worker;
+  CHECK(r.started && r.exitCode == handover::kStillRunning);
+  CHECK(QDir(temp).entryList(QStringList() << "mviewer-formwerk-*", all).size() == 1);
+
+  clock.restart();
+  while ((!QFileInfo::exists(done) || !QDir(temp).entryList(all).isEmpty())
+         && clock.elapsed() < 10000)
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  CHECK(QFileInfo::exists(done));
+  CHECK(QDir(temp).entryList(all).isEmpty());
+}
+
+// On Linux MViewer hands the tool the environment the session started it with, not its own
+// (X11 forced, scaling off). An empty environment means MViewer's own, as before.
+void testRunCliEnvironment()
+{
+  const QString app = QCoreApplication::applicationFilePath();
+  const QStringList ask = QStringList() << "--child" << "env" << "MVIEWER_HANDOVER_TEST";
+  qunsetenv("MVIEWER_HANDOVER_TEST");
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  env.insert("MVIEWER_HANDOVER_TEST", "wert");
+  handover::RunResult r = handover::runCli(app, ask, 20000, env);
+  CHECK(r.started && r.exitCode == 0 && r.stdErr == "wert");
+  r = handover::runCli(app, ask, 20000);
+  CHECK(r.started && r.exitCode == 0 && r.stdErr.isEmpty());
 }
 
 void testDescribe()
@@ -1134,6 +1221,11 @@ int runChild(const QStringList& args)
     std::fputs(handover::folderFor(args.value(1), "Zorn", when).toUtf8().constData(), stderr);
     return 0;
   }
+  if (mode == "env") {
+    // The value of one variable, so that the environment the tool got can be checked.
+    std::fputs(qgetenv(args.value(1).toLatin1().constData()).constData(), stderr);
+    return 0;
+  }
   if (mode == "sleep") {
     std::fputs("arbeite", stderr);
     std::fflush(stderr);
@@ -1185,6 +1277,8 @@ int main(int argc, char** argv)
   testRunCliTimeout(root);
   testRunCliOutlivesApplication(root);
   testRunCliTidiesUp(root);
+  testRunCliFromThread(root);
+  testRunCliEnvironment();
   testDescribe();
 
   if (failures == 0)

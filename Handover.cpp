@@ -556,7 +556,8 @@ int reportedExitCode(int processCode)
   return processCode < 0 ? 255 : processCode;
 }
 
-RunResult runCli(const QString& program, const QStringList& args, int timeoutMs)
+RunResult runCli(const QString& program, const QStringList& args, int timeoutMs,
+                 const QProcessEnvironment& env)
 {
   RunResult result;
   result.started = false;
@@ -609,6 +610,8 @@ RunResult runCli(const QString& program, const QStringList& args, int timeoutMs)
   QProcess* process = new QProcess;
   process->setProgram(exe.absoluteFilePath());
   process->setArguments(args);
+  if (!env.isEmpty())
+    process->setProcessEnvironment(env);
   // No input to wait for, and nobody reads the result it prints to stdout -- collected, it
   // would only pile up in memory for as long as the tool runs.
   process->setStandardInputFile(QProcess::nullDevice());
@@ -635,6 +638,15 @@ RunResult runCli(const QString& program, const QStringList& args, int timeoutMs)
     // up if MViewer ends first, and the tool goes on.
     result.exitCode = kStillRunning;
     result.stdErr = errorText(errorTail(logFile));
+    // MViewer calls this on a thread of its own, which ends as soon as this returns and
+    // never turns an event loop again. Left there, the process would never hear of its own
+    // end: the log would stay in the temporary folder for good and, on Linux, the finished
+    // tool would remain a zombie for as long as MViewer runs. So it moves to the thread of
+    // the application, whose loop delivers `finished`. (Only the thread an object lives in
+    // may move it, and this is that thread.)
+    QCoreApplication* app = QCoreApplication::instance();
+    if (app && process->thread() != app->thread())
+      process->moveToThread(app->thread());
     QObject::connect(process,
                      QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                      process, [process, logFile]() {

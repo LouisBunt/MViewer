@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(MViewer VERSION 1.5.0)
+project(MViewer VERSION 2.0.0)
 
 # The version the running application reports -- window title, About box, trace and log.
 # Without it a bug report cannot say which build it came from. Five other places carry the
@@ -13,8 +13,10 @@ project(MViewer VERSION 1.5.0)
 # 1.0.0 is the public numbering: releases before it (1.5.0-1.8.0) were the early-access
 # line that only existed on this machine and in the repo history. The public count
 # starts where the public does. After 1.1.0 it jumped to 1.5.0 with the online mode;
-# that 1.5.0 is a public release, not the early-access build of the same number.
-set(WMV_QT_VERSION "1.5.0")
+# that 1.5.0 is a public release, not the early-access build of the same number. 2.0.0 adds
+# the wardrobe sets, the "Druck" tab, the hand-over to Formwerk and the Linux build; the
+# AppImage takes its file name from project(... VERSION) above.
+set(WMV_QT_VERSION "2.0.0")
 
 # The product name, in one place. It reached five files last time it changed.
 set(WMV_APP_NAME "MViewer")
@@ -112,6 +114,18 @@ add_executable(MViewer WIN32
   ItemBrowser.cpp
   NpcBrowser.cpp
   ItemBrowser.h
+  # 2.0: the set catalogue behind the item browser, and the icons on its rows.
+  Catalog.cpp
+  Catalog.h
+  BlpImage.cpp
+  BlpImage.h
+  IconCache.cpp
+  IconCache.h
+  # 2.0: the print page and the hand-over folder for Formwerk.
+  PrintPanel.cpp
+  PrintPanel.h
+  Handover.cpp
+  Handover.h
   LightPanel.cpp
   LightPanel.h
   ExportController.cpp
@@ -122,6 +136,8 @@ add_executable(MViewer WIN32
   FileTreeModel.h
   GameSource.cpp
   GameSource.h
+  SafeStart.cpp
+  SafeStart.h
   LoadingSplash.cpp
   LoadingSplash.h
   SourceDialog.cpp

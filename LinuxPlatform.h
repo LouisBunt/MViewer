@@ -24,6 +24,7 @@
 // context do not reach the screen); MVIEWER_ALLOW_WAYLAND starts the program there all the same,
 // for trying it out.
 
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 
@@ -37,6 +38,16 @@ namespace linuxplatform {
 // command line absolute and enters the per-user folder. Ends the program, saying why, when
 // there is no display to open a window on or the per-user folder cannot be written to.
 void prepare(int argc, char** argv);
+
+// The environment for a program MViewer starts (Formwerk's tool, the file manager): the
+// current one with the Qt variables prepare() set or removed put back as they were when
+// MViewer was started. Without this a Dolphin opened for the hand-over folder would inherit
+// "X11 only, no scaling" and come up under XWayland, small or blurred, on a HiDPI Plasma.
+QProcessEnvironment childEnvironment();
+
+// Shows a folder in the desktop's file manager (xdg-open), started with childEnvironment().
+// Falls back to QDesktopServices when xdg-open cannot be started.
+void openFolder(const QString& dir);
 
 // Once QApplication exists: false when the program landed on Wayland, where the 3D view does
 // not work; the user has been told. Scripted runs and MVIEWER_ALLOW_WAYLAND go on.

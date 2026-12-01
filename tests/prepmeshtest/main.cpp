@@ -792,7 +792,7 @@ void testShellLeavesSolidsAlone()
   MeshOps::Mesh stud = MeshOps::weld(studded, WELD);
   CHECK(MeshOps::openEdges(stud) == 4 * 3);
   CHECK(PrintShell::offsetShell(stud.v, stud.i, 1.0f, true, &warn));
-  CHECK(warn.find("Kanten mit mehr als zwei") != std::string::npos);   // the ring is named
+  CHECK(warn.find("Kanten nicht sauber geschlossen") != std::string::npos);   // the ring
   CHECK(MeshOps::openEdges(stud) == 0);
   CHECK(about(MeshOps::volume(stud), 8.0 + 96.0, 1e-3));
   CHECK(extent(stud).lo.z == -1.0f && extent(stud).hi.z == 2.0f);
@@ -923,7 +923,7 @@ void testShellClosedTwoSided()
   CHECK(MeshOps::openEdges(pillow) == 0);
   const MeshOps::Mesh before = pillow;
   CHECK(PrintShell::offsetShell(pillow.v, pillow.i, 2.0f, true, &warn));
-  CHECK(warn.find("ohne nennenswerten Rauminhalt: 1 ") != std::string::npos);
+  CHECK(warn.find("1 Stelle ist eine doppelte Haut ohne Inneres") != std::string::npos);
   CHECK(pillow.v == before.v && pillow.i == before.i);
   // Next to an open sheet the remark is made as well.
   for (const glm::vec3& corner : flat.v)
@@ -931,7 +931,7 @@ void testShellClosedTwoSided()
   for (uint32_t index : flat.i)
     pillow.i.push_back(4 + index);
   CHECK(PrintShell::offsetShell(pillow.v, pillow.i, 1.2f, true, &warn));
-  CHECK(warn.find("ohne nennenswerten Rauminhalt: 1 ") != std::string::npos);
+  CHECK(warn.find("1 Stelle ist eine doppelte Haut ohne Inneres") != std::string::npos);
 }
 
 void testShellTightBend()
@@ -1004,7 +1004,7 @@ void testShellRefusals()
            glm::vec3(-1, -1, 0)};
   fin.i = {0, 1, 2, 0, 1, 3, 0, 1, 4};
   CHECK(PrintShell::offsetShell(fin.v, fin.i, 0.1f, true, &warn));
-  CHECK(warn.find("Kanten") != std::string::npos);
+  CHECK(warn.find("Kante") != std::string::npos);
   CHECK(triangles(fin) == 3 * (1 + 1 + 3 * 2));
   CHECK(MeshOps::openEdges(fin) == 0);
 }
@@ -1435,7 +1435,7 @@ void testCutFinOnSheet()
   MeshOps::Mesh m = MeshOps::weld(t, WELD);
   std::string warn;
   CHECK(PrintShell::offsetShell(m.v, m.i, 1.0f, true, &warn));
-  CHECK(warn.find("Kanten") != std::string::npos);          // the foot is named
+  CHECK(warn.find("Kante") != std::string::npos);          // the foot is named
   CHECK(MeshOps::openEdges(m) == 0);
   // Per part its triangles, their twins and a strip of two along each rim edge: the sheet
   // has four triangles and six rim edges (not the foot), the fin two and four.
@@ -1485,7 +1485,7 @@ void testCutHandleOnSheet()
   MeshOps::Mesh m = MeshOps::weld(t, WELD);
   std::string warn;
   CHECK(PrintShell::offsetShell(m.v, m.i, 0.5f, true, &warn));
-  CHECK(warn.find("Kanten") != std::string::npos);
+  CHECK(warn.find("Kante") != std::string::npos);
   // The handle's wall grows into the tunnel: its inner corners are at (3.5, 1.5), (6.5, 1.5).
   CHECK(about(extent(m).hi.y, 2.0, 1e-6) && about(extent(m).lo.y, -2.0 / std::sqrt(5.0), 1e-5));
 

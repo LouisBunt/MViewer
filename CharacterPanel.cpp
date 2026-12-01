@@ -13,6 +13,7 @@
 #include <QIcon>
 #include <QPainter>
 #include <QPixmap>
+#include <QSettings>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -173,6 +174,30 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
   });
   col->addWidget(dhMode_);
 
+  // Looks the game gives only to creatures that use a player model: the "Primalist" eye
+  // colours, the eye shapes Slit/Star/Glow, most of the orc's skin colours. Left out by
+  // default, because the game does not offer them to players and a cosplay should match a
+  // character one can actually play; on for whoever wants to dress an NPC. One switch for
+  // the whole program (CharDetails::setShowCreatureLooks), remembered between runs.
+  creatureLooks_ = new QCheckBox(QString::fromUtf8("NPC-Aussehen anbieten"));
+  creatureLooks_->setFont(typo::font(typo::Body));
+  creatureLooks_->setToolTip(QString::fromUtf8(
+    "Bietet zusätzlich Hautfarben, Augen und Frisuren an, die im Spiel nur NPCs tragen. "
+    "Ausgeschaltet bekommt jede Option, die gerade ein solches Aussehen hat, ihre erste "
+    "normale Wahl zurück."));
+  {
+    const QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    const bool on = settings.value(QStringLiteral("character/creatureLooks"), false).toBool();
+    CharDetails::setShowCreatureLooks(on);
+    creatureLooks_->setChecked(on);
+  }
+  connect(creatureLooks_, &QCheckBox::toggled, this, [this](bool on) {
+    if (updating_)
+      return;
+    setShowCreatureLooks(on);
+  });
+  col->addWidget(creatureLooks_);
+
   // Guild tabard. Five indices into the tabard tables; the model composes the
   // texture from them.
   tabardHeader_ = new QLabel(QString::fromUtf8("WAPPENROCK"));
@@ -332,6 +357,7 @@ void CharacterPanel::setModel(WoWModel* model)
     equipHeader_->setVisible(false);
     itemInput_->setVisible(false);
     dhMode_->setVisible(false);
+    creatureLooks_->setVisible(false);
     tabardHeader_->setVisible(false);
     subHeader_->setText(QString::fromUtf8("Kein Charaktermodell geladen."));
     return;
@@ -340,6 +366,7 @@ void CharacterPanel::setModel(WoWModel* model)
   equipHeader_->setVisible(true);
   itemInput_->setVisible(true);
   dhMode_->setVisible(true);
+  creatureLooks_->setVisible(true);
   tabardHeader_->setVisible(true);
 
   // A raw M2 is not a character: without this setup only the always-visible geosets
@@ -1108,6 +1135,37 @@ void CharacterPanel::refresh()
   updating_ = true;
   dhMode_->setChecked(model_->cd.isDemonHunter());
   updating_ = false;
+}
+
+void CharacterPanel::setShowCreatureLooks(bool on)
+{
+  {
+    QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("character/creatureLooks"), on);
+  }
+  if (creatureLooks_->isChecked() != on) {
+    updating_ = true;
+    creatureLooks_->setChecked(on);
+    updating_ = false;
+  }
+  if (CharDetails::showCreatureLooks() == on)
+    return;
+  CharDetails::setShowCreatureLooks(on);
+  note(QString("creature looks %1").arg(on ? "offered" : "hidden"));
+  if (!model_)
+    return;
+
+  // What CharDetails.h asks of whoever flips the switch. On: the eye shape had nothing to
+  // offer and so no choice; it gets its first one now, or the eye colours that act through
+  // it change nothing. Off: a creature look that is worn goes back to the option's first
+  // normal choice -- the list would otherwise keep showing it as the one choice it cannot
+  // offer.
+  if (on)
+    model_->cd.chooseForOptionsWithoutChoice();
+  else
+    model_->cd.dropCreatureLooks();
+  rebuild();
+  emit customizationChanged();
 }
 
 void CharacterPanel::clearEquipment()

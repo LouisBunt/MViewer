@@ -79,6 +79,9 @@ public:
   void setReport(const QJsonObject& report);
 
   // The outcome of an export or a hand-over, shown under the buttons. Empty text hides it.
+  // An error while a measurement is awaited is that measurement's answer: it is shown under
+  // the pieces (adviceText()), where the rows say "Größe nicht ermittelt", and the notice
+  // under the buttons stays as it was.
   void setNotice(const QString& text, bool error);
 
   // The page's settings, in the group "print" of the given store.
@@ -228,6 +231,9 @@ private:
   bool stale_ = false;
   bool quiet_ = false;       // while building or loading: no signals, no measurement
   bool noticeError_ = false;
+  // Why the last measurement failed (the exporter's sentence), shown under the pieces it is
+  // about instead of under the buttons, which are usually below the fold.
+  QString measureError_;
 
   QTimer* previewTimer_ = nullptr;
 

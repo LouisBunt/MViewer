@@ -70,6 +70,7 @@ public:
   // way the Export tab is.
   QWidget* characterIoHost() const { return characterIoHost_; }
   QWidget* exportHost() const { return exportHost_; }
+  QWidget* printHost() const { return printHost_; }
   CharacterPanel* characterPanel() const { return charPanel_; }
   TimelinePanel* timeline() const { return timeline_; }
 
@@ -84,7 +85,8 @@ public:
   void setActiveCameraPreset(int index);
 
   // Inspector page order, so the toolbar and the rail cannot address the wrong one.
-  enum InspectorTab { TabCharacter = 0, TabCharacterIo, TabLight, TabExport };
+  enum InspectorTab { TabCharacter = 0, TabCharacterIo, TabLight, TabExport, TabPrint };
+  static const int kInspectorTabCount = 5;
 
   // Read the measured frame rate off the canvas. Driven by main()'s UI timer.
   void updateStats();
@@ -190,6 +192,7 @@ private:
   QStackedWidget* inspectorStack_ = nullptr;
   QWidget* characterIoHost_ = nullptr;
   QWidget* exportHost_ = nullptr;
+  QWidget* printHost_ = nullptr;
   QPoint dragOffset_;
   bool dragging_ = false;
 };

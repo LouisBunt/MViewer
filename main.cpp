@@ -12,6 +12,7 @@
 // local cache -- is remembered between runs, and the user is asked when there is none.
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 
@@ -30,6 +31,7 @@
 #include <QNetworkProxyFactory>
 #include <QPainter>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSettings>
 #include <QTextStream>
@@ -41,8 +43,13 @@
 #include <QAction>
 #include <QClipboard>
 #include <QCursor>
+#include <QDesktopServices>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMessageBox>
+#include <QStandardPaths>
 #include <QString>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "GLHost.h"
@@ -51,10 +58,15 @@
 #include "MViewerStyle.h"
 #include "Theme.h"
 #include "BlenderAddonInstaller.h"
+#include "Catalog.h"
 #include "CharacterPanel.h"
 #include "ExportController.h"
+#include "Handover.h"
+#include "IconCache.h"
 #include "InspectorTabs.h"
 #include "ItemBrowser.h"
+#include "PrintPanel.h"
+#include "SafeStart.h"
 #include "MVLinkCode.h"
 #include "NpcBrowser.h"
 #include "MenuController.h"
@@ -449,6 +461,57 @@ static bool markAsCharacter(WoWModel* m)
   return isCharacter;
 }
 
+// --- the hand-over to Formwerk -------------------------------------------------------------
+//
+// The program that reads a hand-over into a running Formwerk, or an empty string. The ini line
+// [formwerk] cli=<full path> wins on every system (FORMWERK-BRUECKE.md, section 5). Without it,
+// on Linux only, Formwerk's own command-line tool is looked for where Formwerk's setup puts it:
+// on PATH (the "für mich" install links it into ~/.local/bin) or in its program folder. On
+// Windows nothing is looked for: Formwerk has no such tool there, and a program found by name
+// in a search path is exactly what handover::runCli refuses to trust.
+static QString formwerkCli()
+{
+  const QSettings settings(QString::fromLatin1(gamesource::kSettingsFile), QSettings::IniFormat);
+  const QString configured = settings.value(QStringLiteral("formwerk/cli")).toString().trimmed();
+  if (!configured.isEmpty())
+    return configured;
+#ifdef Q_OS_LINUX
+  QString found = QStandardPaths::findExecutable(QStringLiteral("formwerk-cli"));
+  if (found.isEmpty())
+    found = QStandardPaths::findExecutable(
+      QStringLiteral("formwerk-cli"),
+      QStringList() << QDir::homePath() + QStringLiteral("/.local/bin")
+                    << QStringLiteral("/opt/Formwerk/resources/fern"));
+  return found;
+#else
+  return QString();
+#endif
+}
+
+#ifdef Q_OS_LINUX
+// Whether a Formwerk is running: its remote control listens on this socket (Formwerk's
+// electron/fern/server.cjs). Only to word the advice; MViewer never speaks to the socket
+// itself -- the command-line tool owns the protocol.
+static bool formwerkRunning()
+{
+  QString socket = qEnvironmentVariable("FORMWERK_FERN_SOCKET");
+  if (socket.isEmpty()) {
+    const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (!runtime.isEmpty())
+      socket = runtime + QStringLiteral("/formwerk/fern.sock");
+  }
+  return !socket.isEmpty() && QFileInfo::exists(socket);
+}
+#endif
+
+// What the item browser's last whole set was, for the name of a hand-over and its manifest.
+// Forgotten when another model is loaded.
+struct PrintContext
+{
+  QString setTitle;
+  bool cliRunning = false;      // a Formwerk import started from here has not answered yet
+};
+
 int main(int argc, char** argv)
 {
 #ifdef Q_OS_LINUX
@@ -456,7 +519,6 @@ int main(int argc, char** argv)
   // Linux is a per-user folder rather than the program's (LinuxPlatform.h).
   linuxplatform::prepare(argc, argv);
 #endif
-  trace(QString("main entered -- %1 %2").arg(WMV_APP_NAME).arg(WMV_QT_VERSION));
   QApplication app(argc, argv);
 
   // Every data path -- listfile.csv, games/wow/<ver>/database.xml, ./plugins, wowdb.sqlite,
@@ -475,8 +537,15 @@ int main(int argc, char** argv)
   setlocale(LC_NUMERIC, "C");
   linuxplatform::linkProgramData();
 #else
-  QDir::setCurrent(QCoreApplication::applicationDirPath());
+  // safestart::pin does the setCurrent, and on Windows also points the bundled OpenSSL at the
+  // program's own (empty) openssl.cnf instead of C:\ssl, a folder any account may create
+  // (SafeStart.h). It needs QApplication for the path, and must come before anything writes a
+  // file or makes an HTTPS request -- hence before the first trace line. Not on Linux: there
+  // the working directory is the per-user data folder prepare() entered, and OpenSSL is the
+  // system's (the AppImage's comes with the system's paths too, which only root can write).
+  safestart::pin(QCoreApplication::applicationDirPath());
 #endif
+  trace(QString("main entered -- %1 %2").arg(WMV_APP_NAME).arg(WMV_QT_VERSION));
 
   // Nothing in the Qt front-end ever registered a log sink, so every LOG_INFO/LOG_ERROR from
   // core.dll, wow.dll and the exporter plugins went nowhere -- while dialogs told the user to
@@ -508,7 +577,9 @@ int main(int argc, char** argv)
     const QString proxy = settings.value("Armory/ProxyURL", "").toString();
     if (!proxy.isEmpty()) {
       GLOBALSETTINGS.setArmoryProxyURL(proxy.toStdString());
-      trace("armory proxy from settings: " + proxy);
+      // The host only: the address may carry an access key, and the trace is a file people
+      // attach to bug reports.
+      trace("armory proxy from settings: " + QUrl(proxy).host());
     }
   }
 
@@ -517,7 +588,7 @@ int main(int argc, char** argv)
   for (int i = 1; i < argc; ++i) {
     const QString a = QString::fromLocal8Bit(argv[i]);
     if (a == "--shot" || a == "--export" || a == "--install-blender-addon"
-        || a == "--install-mvlink-addon") {
+        || a == "--install-mvlink-addon" || a == "--handover" || a == "--print-export") {
       g_scripted = true;
       break;
     }
@@ -580,7 +651,9 @@ int main(int argc, char** argv)
         cleared = gamesource::clearCache(pending, &err);
       }
       trace(cleared ? "online cache cleared: " + pending : "online cache NOT cleared: " + err);
-      if (cleared)
+      // A folder clearCache refuses for good (no longer ours) would otherwise cost the four
+      // tries on every start from now on.
+      if (cleared || !gamesource::isOurCache(pending))
         gamesource::setPendingClear(QString());
     }
   }
@@ -1077,7 +1150,7 @@ int main(int argc, char** argv)
     }
   }
 
-  // --tab <0..3> opens an inspector tab (0 Anpassen, 1 Import, 2 Licht, 3 Export).
+  // --tab <0..4> opens an inspector tab (0 Anpassen, 1 Import, 2 Licht, 3 Export, 4 Druck).
   // Same purpose as --category: a tab that can only be reached by clicking cannot be
   // checked from a script. Applied late, so it wins over the default tab.
   for (int i = 1; i < argc - 1; ++i) {
@@ -1207,8 +1280,10 @@ int main(int argc, char** argv)
     // re-applying the identical code would reset the camera mid-look.
     static QString lastApplied;
     auto tryClipboard = [menus, win, cb]() {
-      const QString text = cb->text().trimmed();
-      if (!text.startsWith("MVM1:") || text == lastApplied)
+      // At most a few KB and starting with MVM1: -- the clipboard is also where every other
+      // program and every web page puts its text (SafeStart.h).
+      const QString text = safestart::acceptClipboardCode(cb->text());
+      if (text.isEmpty() || text == lastApplied)
         return;
       lastApplied = text;
       const QString err = menus->importMVLinkCode(text, false);
@@ -1283,11 +1358,314 @@ int main(int argc, char** argv)
 
   // The item browser queries the item database directly, so it can only be filled once
   // that database exists.
+  //
+  // 2.0: it opens on the game's transmog sets and draws an icon on every row. Both can be
+  // switched off in userSettings/qt-frontend.ini, [features] transmogSets=false / icons=false,
+  // should either misbehave on a game version this release has not seen; the browser then
+  // lists the old item sets, or rows without a picture, as 1.x did.
+  const QSettings featureSettings(QString::fromLatin1(gamesource::kSettingsFile),
+                                  QSettings::IniFormat);
+  const bool transmogSets = featureSettings.value(QStringLiteral("features/transmogSets"), true).toBool();
+  const bool showIcons = featureSettings.value(QStringLiteral("features/icons"), true).toBool();
+  trace(QString("features: transmogSets=%1 icons=%2").arg(transmogSets).arg(showIcons));
+
+  // The browser holds no engine header (ItemBrowser.h); this is its only way into the database.
+  // A failed statement answers with no rows, which the catalogue reads as "not there". With the
+  // sets switched off, the probe for the transmog tables answers so, and every set query falls
+  // back to the ItemSet table on its own.
+  const catalog::Runner runner = [transmogSets](const QString& sql) {
+    catalog::Rows rows;
+    if (!transmogSets && sql.startsWith(QLatin1String("/* catalog:tables */")))
+      return rows;
+    sqlResult r = GAMEDATABASE.sqlQuery(sql);
+    if (!r.valid)
+      return rows;
+    rows.reserve((int)r.values.size());
+    for (const auto& row : r.values) {
+      QStringList cells;
+      for (const QString& c : row)
+        cells << c;
+      rows.push_back(cells);
+    }
+    return rows;
+  };
+  win->itemBrowser()->setRunner(runner);
+
+  if (showIcons) {
+    // Icons are BLP files in the game data, decoded on the UI thread in small slices and kept
+    // as PNG under userSettings/icon-cache (IconCache.h). The loader returns a deep copy: the
+    // GameFile belongs to GAMEDIRECTORY, and close() frees its buffer.
+    auto* icons = new IconCache([](int fileId) -> QByteArray {
+      if (fileId <= 0)
+        return QByteArray();
+      GameFile* f = GAMEDIRECTORY.getFile((uint)fileId);
+      if (!f || !f->open())
+        return QByteArray();
+      QByteArray bytes;
+      const size_t size = f->getSize();
+      if (f->getBuffer() && size > 0 && size <= size_t(4) * 1024 * 1024)
+        bytes = QByteArray(reinterpret_cast<const char*>(f->getBuffer()), static_cast<int>(size));
+      f->close();
+      return bytes;
+    }, IconCache::defaultCacheDir(), win);
+    win->itemBrowser()->setIconProvider([icons](int id) { return icons->pixmap(id); });
+    QObject::connect(icons, &IconCache::ready, win->itemBrowser(), &ItemBrowser::iconReady);
+  }
+
   QObject::connect(win->itemBrowser(), &ItemBrowser::itemActivated,
                    menus, &MenuController::showItem);
-  QObject::connect(win->itemBrowser(), &ItemBrowser::setActivated,
-                   menus, &MenuController::showSet);
+  QObject::connect(win->itemBrowser(), &ItemBrowser::piecesActivated,
+                   menus, &MenuController::showPieces);
+  // What equipBatch and the id field have to say -- what was put on, what was left out and
+  // why -- goes to the status bar. The full text stays in the tooltip, as a long list of
+  // missing pieces does not fit the bar.
+  QObject::connect(win->characterPanel(), &CharacterPanel::notice, win,
+                   [win](const QString& text, bool error) {
+                     win->setStatus(text);
+                     trace(QString("notice%1: %2").arg(error ? " (error)" : "").arg(text));
+                   });
   win->itemBrowser()->initialise();
+
+  // --- the "Druck" tab ------------------------------------------------------------------------
+  auto* print = new PrintPanel;
+  win->printHost()->layout()->addWidget(print);
+  {
+    QSettings settings(QString::fromLatin1(gamesource::kSettingsFile), QSettings::IniFormat);
+    print->load(settings);
+  }
+  QObject::connect(print, &PrintPanel::settingsChanged, print, [print]() {
+    QSettings settings(QString::fromLatin1(gamesource::kSettingsFile), QSettings::IniFormat);
+    print->save(settings);
+  });
+  QObject::connect(exportTab, &ExportTab::printTabRequested, win,
+                   [win]() { win->setInspectorTab(MainWindow::TabPrint); });
+
+  auto printContext = std::make_shared<PrintContext>();
+  // The set name for the hand-over: remembered once the set is on. Connected after
+  // showPieces, so a mannequin loaded on the way (which forgets the name) comes first.
+  QObject::connect(win->itemBrowser(), &ItemBrowser::piecesActivated, win,
+                   [printContext](const QVector<catalog::Piece>&, bool, const QString& title) {
+                     printContext->setTitle = title;
+                   });
+
+  // What the character wears, as the page lists it. The same list twice is a no-op there.
+  auto refreshPrintPieces = [win, print]() {
+    QVector<PrintPiece> pieces;
+    if (CharacterPanel* cp = win->characterPanel()) {
+      for (const WornPiece& w : cp->wornPieces()) {
+        const PrintPiece piece = { w.slot, w.itemId, w.name, w.kind };
+        pieces.push_back(piece);
+      }
+    }
+    print->setPieces(pieces);
+  };
+  QObject::connect(win->characterPanel(), &CharacterPanel::customizationChanged, print,
+                   refreshPrintPieces);
+  // Another model: other pieces, and sizes the list cannot see change (race, body).
+  auto modelReplaced = [printContext, print, refreshPrintPieces]() {
+    printContext->setTitle.clear();
+    refreshPrintPieces();
+    print->requestPreview();
+  };
+  QObject::connect(win, &MainWindow::fileActivated, print,
+                   [modelReplaced](GameFile*) { modelReplaced(); });
+  QObject::connect(menus, &MenuController::loadFileRequested, print,
+                   [modelReplaced](GameFile*) { modelReplaced(); });
+  refreshPrintPieces();
+
+  // Hidden parts are not exported, and the item view hides all but one piece. The page is
+  // about the whole outfit, so the view goes back to the whole character first.
+  auto leaveItemView = [win]() {
+    CharacterPanel* cp = win->characterPanel();
+    if (cp && cp->itemFocus() >= 0)
+      cp->setItemFocus(-1);
+  };
+
+  // The measurement: a dry run that writes nothing but the parts report.
+  QObject::connect(print, &PrintPanel::previewRequested, print,
+                   [host, print, exporters, leaveItemView, src]() {
+    WoWModel* m = host->model();
+    if (!m) {
+      print->setReport(QJsonObject());
+      return;
+    }
+    leaveItemView();
+    const BusyCursor busy(src.kind == GameSource::Online);
+    QJsonObject report;
+    const QString err = exporters->exportPrint(m, QString(), print->previewParameters(), &report);
+    if (err.isEmpty())
+      print->setReport(report);
+    else
+      print->setNotice(err, true);      // alone: a setReport first would end the wait
+  });
+
+  // The name a print export or a hand-over is given: the set, else the race.
+  auto printTitle = [host, printContext]() -> QString {
+    if (!printContext->setTitle.isEmpty())
+      return printContext->setTitle;
+    WoWModel* m = host->model();
+    if (m && m->infos.raceID > 0) {
+      const auto q = GAMEDATABASE.sqlQuery(
+        QString("SELECT Name_Lang FROM ChrRaces WHERE ID = %1").arg(m->infos.raceID));
+      if (q.valid && !q.values.empty() && !q.values[0].empty() && !q.values[0][0].isEmpty())
+        return q.values[0][0];
+    }
+    return m ? QFileInfo(m->name()).baseName() : QString::fromUtf8("Figur");
+  };
+
+  // How many parts a report lists, for the notice.
+  auto partCount = [](const QJsonObject& report) {
+    return report.value(QStringLiteral("teile")).toArray().size();
+  };
+
+  // Writes a hand-over into `dir`: the parts as one 3MF, the parts report, and uebergabe.json
+  // last (Handover.h). Returns the 3MF's path, or an empty string with *err set.
+  auto writeHandover = [host, print, exporters, leaveItemView, printTitle, printContext, config,
+                        src](const QString& dir, const QMap<QString, QString>& parameters,
+                             QString* err) -> QString {
+    WoWModel* m = host->model();
+    if (!m) {
+      *err = QObject::tr("Kein Modell geladen.");
+      return QString();
+    }
+    leaveItemView();
+    if (!handover::prepareFolder(dir, err))
+      return QString();
+    const QString title = printTitle();
+    const QString file = QDir(dir).filePath(handover::sanitise(title) + QStringLiteral(".3mf"));
+    QJsonObject report;
+    {
+      const BusyCursor busy(src.kind == GameSource::Online);
+      *err = exporters->exportPrint(m, file, parameters, &report);
+    }
+    if (!err->isEmpty())
+      return QString();
+    print->setReport(report);
+
+    handover::Context context;
+    context.appVersion = QStringLiteral(WMV_QT_VERSION);
+    context.gameBuild = config.version;
+    context.setName = printContext->setTitle;
+    if (m->infos.raceID > 0) {
+      const auto q = GAMEDATABASE.sqlQuery(
+        QString("SELECT Name_Lang FROM ChrRaces WHERE ID = %1").arg(m->infos.raceID));
+      if (q.valid && !q.values.empty() && !q.values[0].empty())
+        context.race = q.values[0][0];
+      context.gender = m->infos.sexID == 0 ? QStringLiteral("m") : QStringLiteral("w");
+    }
+    if (parameters.value(QStringLiteral("fit.mode")) == QLatin1String("koerper"))
+      context.bodyMm = parameters.value(QStringLiteral("fit.body_mm")).toDouble();
+    if (!handover::writeManifest(dir, report, context, err))
+      return QString();
+    return file;
+  };
+
+  QObject::connect(print, &PrintPanel::exportRequested, print,
+                   [win, host, print, exporters, leaveItemView, printTitle, partCount,
+                    writeHandover, printContext, src](bool toFormwerk) {
+    if (!host->model()) {
+      print->setNotice(QObject::tr("Kein Modell geladen."), true);
+      return;
+    }
+    if (!toFormwerk) {
+      const QString target = exporters->askPrintTarget(win, handover::sanitise(printTitle()));
+      if (target.isEmpty())
+        return;                       // cancelled
+      leaveItemView();
+      QJsonObject report;
+      QString err;
+      {
+        const BusyCursor busy(src.kind == GameSource::Online);
+        err = exporters->exportPrint(host->model(), target, print->parameters(), &report);
+      }
+      if (!err.isEmpty()) {
+        print->setNotice(err, true);
+        return;
+      }
+      print->setReport(report);       // first: the notice after it scrolls into view
+      const int n = partCount(report);
+      print->setNotice(QString::fromUtf8("%1 exportiert nach %2")
+                         .arg(n == 1 ? QString::fromUtf8("1 Teil")
+                                     : QString::fromUtf8("%1 Teile").arg(n))
+                         .arg(QDir::toNativeSeparators(QFileInfo(target).absolutePath())),
+                       false);
+      trace("print export OK -> " + target);
+      return;
+    }
+
+    if (printContext->cliRunning) {
+      print->setNotice(QString::fromUtf8("Die letzte Übergabe wartet noch auf Formwerk."), true);
+      return;
+    }
+    QString err;
+    const QString dir = handover::folderFor(QString(), printTitle(), QDateTime::currentDateTimeUtc());
+    const QString file = writeHandover(dir, print->parameters(), &err);
+    if (file.isEmpty()) {
+      print->setNotice(err, true);
+      return;
+    }
+    const QString where = QDir::toNativeSeparators(dir);
+    trace("handover written -> " + where);
+#ifdef Q_OS_LINUX
+    // Not under MViewer's own Qt settings (X11 forced, scaling off): LinuxPlatform.h.
+    const auto openFolder = [dir]() { linuxplatform::openFolder(dir); };
+#else
+    const auto openFolder = [dir]() { QDesktopServices::openUrl(QUrl::fromLocalFile(dir)); };
+#endif
+
+    const QString cli = formwerkCli();
+    if (cli.isEmpty()) {
+      openFolder();
+      QString advice = QString::fromUtf8("Übergabe geschrieben: %1. Die Datei %2 ins "
+                                         "Formwerk-Fenster ziehen.")
+                         .arg(where, QFileInfo(file).fileName());
+#ifdef Q_OS_LINUX
+      if (formwerkRunning())
+        advice += QString::fromUtf8(" (Formwerk läuft, aber sein Befehl „formwerk-cli“ wurde "
+                                    "nicht gefunden – in der ini unter [formwerk] cli= "
+                                    "eintragen, dann geht es ohne Ziehen.)");
+#endif
+      print->setNotice(advice, false);
+      return;
+    }
+
+    // Formwerk's tool waits for the import, up to 20 s. It runs on a thread of its own so the
+    // window stays usable meanwhile; the outcome replaces the notice when it comes.
+    print->setNotice(QString::fromUtf8("Übergabe geschrieben: %1. Formwerk wird aufgerufen …")
+                       .arg(where), false);
+    printContext->cliRunning = true;
+    auto result = std::make_shared<handover::RunResult>();
+    const QStringList args = handover::cliArgs(file);
+#ifdef Q_OS_LINUX
+    const QProcessEnvironment env = linuxplatform::childEnvironment();
+#else
+    const QProcessEnvironment env;   // empty: the tool inherits MViewer's, as it always did
+#endif
+    QThread* worker = QThread::create([cli, args, result, env]() {
+      *result = handover::runCli(cli, args, 20000, env);
+    });
+    QObject::connect(worker, &QThread::finished, print,
+                     [worker, result, print, printContext, where, file, openFolder]() {
+      worker->deleteLater();
+      printContext->cliRunning = false;
+      const bool ok = result->started &&
+                      (result->exitCode == 0 || result->exitCode == handover::kStillRunning);
+      QString text = QString::fromUtf8("Übergabe geschrieben: %1. ").arg(where)
+                     + handover::describe(*result);
+      if (!ok) {
+        openFolder();
+        // describe() may end on the tool's own last line, which need not end a sentence.
+        if (!text.endsWith(QLatin1Char('.')) && !text.endsWith(QLatin1Char('!')) &&
+            !text.endsWith(QLatin1Char('?')))
+          text += QLatin1Char('.');
+        text += QString::fromUtf8(" Der Ordner ist geöffnet: die Datei %1 ins Formwerk-Fenster "
+                                  "ziehen.").arg(QFileInfo(file).fileName());
+      }
+      print->setNotice(text, !ok);
+      trace(QString("formwerk cli: started=%1 exit=%2").arg(result->started).arg(result->exitCode));
+    });
+    worker->start();
+  });
 
   // Applies a CreatureDisplayInfo -- skin textures and geoset selection -- to a freshly
   // loaded creature model. Everything here follows the wx reference (AnimControl::SetSkin,
@@ -1528,6 +1906,17 @@ int main(int argc, char** argv)
   });
   uiTick->start(60);
 
+  // --creature-looks on|off flips the "NPC-Aussehen anbieten" switch of the character tab,
+  // with the same refresh of the loaded character (and remembered, like the switch).
+  for (int i = 1; i < argc - 1; ++i) {
+    if (QString(argv[i]) != "--creature-looks")
+      continue;
+    const QString v = QString::fromLocal8Bit(argv[i + 1]).toLower();
+    const bool on = (v == "on" || v == "1" || v == "an" || v == "ja");
+    win->characterPanel()->setShowCreatureLooks(on);
+    trace(QString("creature looks %1").arg(on ? "on" : "off"));
+  }
+
   // --customize <optionId>,<choiceId> applies one customization through the same path
   // the panel's pickers use, including the conditional-model check. That is what makes
   // the orc posture verifiable without clicking (and without the armory, which needs a
@@ -1563,6 +1952,40 @@ int main(int argc, char** argv)
       menus->showItem(id, true);
     else if (a == "--set")
       menus->showSet(id, false);
+    else if (a == "--transmog-set") {
+      // The browser's "Ganzes Set anlegen" for a TransmogSet id (or an ItemSet id, where the
+      // cache has no transmog tables), without the list.
+      const bool legacy = !catalog::hasTransmogTables(runner);
+      const QVector<catalog::Piece> pieces = catalog::pieces(runner, id, legacy);
+      if (pieces.isEmpty()) {
+        trace(QString("transmog set %1: no pieces").arg(id));
+        continue;
+      }
+      QString title = QString("Set %1").arg(id);
+      const catalog::Rows name = runner(QString(legacy
+        ? "SELECT Name_Lang FROM ItemSet WHERE ID = %1"
+        : "SELECT Name_Lang FROM TransmogSet WHERE ID = %1").arg(id));
+      if (!name.isEmpty() && !name.first().isEmpty() && !name.first().first().isEmpty())
+        title = name.first().first();
+      emit win->itemBrowser()->piecesActivated(pieces, false, title);
+      trace(QString("transmog set %1 (%2): %3 pieces").arg(id).arg(title).arg(pieces.size()));
+    }
+  }
+
+  // --search <text> types into the item browser (and shows it), --browser items|sets picks its
+  // mode: the set search is verifiable from a shot.
+  for (int i = 1; i < argc - 1; ++i) {
+    const QString a(argv[i]);
+    if (a == "--browser") {
+      win->setCategory(3);
+      win->itemBrowser()->setMode(QString::fromLocal8Bit(argv[i + 1]).toLower() == "items"
+                                    ? ItemBrowser::Items : ItemBrowser::Sets);
+    } else if (a == "--search") {
+      win->setCategory(3);
+      win->itemBrowser()->setSearchText(QString::fromLocal8Bit(argv[i + 1]));
+      trace(QString("item search '%1': %2").arg(QString::fromLocal8Bit(argv[i + 1]))
+              .arg(win->itemBrowser()->countText()));
+    }
   }
 
   // --wowhead <url|liste> runs the Wowhead look import without the dialog: either an
@@ -1641,6 +2064,82 @@ int main(int argc, char** argv)
     trace(QString("item focus %1").arg(slot));
   }
 
+  // The "Druck" tab without clicking. --body-height <cm> and --print-mode tragbar|figur set
+  // the page (and are remembered, like the page's own controls); --print-export <file.3mf|
+  // file.stl> exports with what the page shows, --handover <folder> writes a hand-over into
+  // exactly that folder (no time-stamped subfolder, no Formwerk call: FORMWERK-BRUECKE.md,
+  // section 6).
+  // A body height that is not a number in the page's range must not become a clamped value:
+  // toInt() made "abc", "1,80" and "175.5" into 0 and the spin box into 80 cm, the export ran
+  // at that scale with success, and the 80 cm were stored for the next start. A typo in a
+  // script is reported instead, and nothing is exported from that command line.
+  bool bodyHeightBad = false;
+  for (int i = 1; i < argc - 1; ++i) {
+    const QString a(argv[i]);
+    if (a == "--body-height") {
+      const QString raw = QString::fromLocal8Bit(argv[i + 1]).trimmed();
+      bool ok = false;
+      // A German decimal comma is as good as a point; QString::toDouble reads the C locale.
+      const double cm = QString(raw).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok);
+      if (!ok || !std::isfinite(cm) || cm < 80.0 || cm > 230.0) {
+        trace(QString("--body-height FAILED: '%1' is not a body height of 80 to 230 cm -- "
+                      "nothing changed, no print export").arg(raw));
+        bodyHeightBad = true;
+#ifdef Q_OS_LINUX
+        g_scriptFailed = true;
+#endif
+        continue;
+      }
+      print->setBodyHeightCm(qRound(cm));
+      trace(QString("print body height %1 cm").arg(print->bodyHeightCm()));
+    } else if (a == "--print-mode") {
+      print->setMode(QString::fromLocal8Bit(argv[i + 1]).toLower() == "figur"
+                       ? PrintPanel::Figure : PrintPanel::Wearable);
+    }
+  }
+  for (int i = 1; i < argc - 1; ++i) {
+    const QString a(argv[i]);
+    if (a != "--print-export" && a != "--handover")
+      continue;
+    refreshPrintPieces();             // --equip and friends change the outfit silently
+    const QString target = QString::fromLocal8Bit(argv[i + 1]);
+    if (bodyHeightBad) {
+      trace(a + " FAILED: --body-height was not usable, so the scale is not the one asked for");
+#ifdef Q_OS_LINUX
+      g_scriptFailed = true;
+#endif
+      continue;
+    }
+    if (!print->canExport()) {
+      trace(a + " FAILED: nothing ticked to export on the print page");
+#ifdef Q_OS_LINUX
+      g_scriptFailed = true;
+#endif
+      continue;
+    }
+    QString err;
+    QString written;
+    if (a == "--handover") {
+      written = writeHandover(QDir(target).absolutePath(), print->parameters(), &err);
+    } else {
+      leaveItemView();
+      QJsonObject report;
+      err = exporters->exportPrint(host->model(), target, print->parameters(), &report);
+      if (err.isEmpty()) {
+        print->setReport(report);
+        written = target;
+      }
+    }
+    trace(err.isEmpty() ? QString("%1 OK -> %2").arg(a, written)
+                        : QString("%1 FAILED: %2").arg(a, err));
+    if (err.isEmpty() && !exporters->lastReport().isEmpty())
+      trace("export report:\n" + exporters->lastReport());
+#ifdef Q_OS_LINUX
+    if (!err.isEmpty())
+      g_scriptFailed = true;
+#endif
+  }
+
   // --export <Format>,<Pfad> runs an export without the dialog, so it is verifiable
   // headlessly rather than merely assumed to work.
   for (int i = 1; i < argc - 1; ++i) {
@@ -1666,6 +2165,21 @@ int main(int argc, char** argv)
     // the trace is the only place a headless run can show it.
     if (err.isEmpty() && !exporters->lastReport().isEmpty())
       trace("export report:\n" + exporters->lastReport());
+  }
+
+  // A hand-over or print export asked for from a script ends the run once it is written --
+  // the day Formwerk starts MViewer with --handover, it waits for the process to end. With a
+  // --shot as well, the shot ends it, as before. (--export alone keeps the window open, as it
+  // always has.)
+  {
+    bool printRun = false, shot = false;
+    for (int i = 1; i < argc; ++i) {
+      const QString a(argv[i]);
+      printRun = printRun || a == "--handover" || a == "--print-export";
+      shot = shot || a == "--shot";
+    }
+    if (printRun && !shot)
+      QTimer::singleShot(0, &app, &QApplication::quit);
   }
 
   win->show();

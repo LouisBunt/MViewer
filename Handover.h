@@ -25,6 +25,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QMap>
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 
@@ -129,8 +130,13 @@ int reportedExitCode(int processCode);
 // watching happen. The process is left to finish on its own and the result says
 // kStillRunning -- also when MViewer is closed in the meantime: the tool is not tied to the
 // application's lifetime, and its stderr goes to a temporary file rather than a pipe, so
-// MViewer ending does not end it either.
-RunResult runCli(const QString& program, const QStringList& args, int timeoutMs = 20000);
+// MViewer ending does not end it either. It may be called on a worker thread: a process
+// that outlives the wait is handed to the application's thread, whose event loop tidies it
+// up (the temporary file, and on Linux the finished child) once it ends.
+//
+// `env`, when not empty, is the environment the program runs in; empty means MViewer's own.
+RunResult runCli(const QString& program, const QStringList& args, int timeoutMs = 20000,
+                 const QProcessEnvironment& env = QProcessEnvironment());
 
 // One German sentence for the status line: what the result of runCli means, with Formwerk's
 // exit codes (0 done, 1 refused, 2 call not understood, 3 no running Formwerk, 4 timed out)

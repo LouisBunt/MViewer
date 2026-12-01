@@ -310,6 +310,25 @@ namespace
                            : glm::mat4(1.0f);
   }
 
+  // The character's items in a fixed order: by slot, then by item. WoWModel keeps them in
+  // an unordered set of pointers, whose order follows heap addresses and so changes from run
+  // to run. Walked in that order, the parts were numbered differently each time
+  // ("_01_kopf" once, "_03_kopf" the next) and the triangles of the old STL export came in
+  // another order. One item per slot, so the order is complete.
+  std::vector<WoWItem *> itemsInOrder(WoWModel * model)
+  {
+    std::vector<WoWItem *> list;
+    for (WoWModel::iterator it = model->begin(); it != model->end(); ++it)
+      if (*it)
+        list.push_back(*it);
+    std::stable_sort(list.begin(), list.end(), [](WoWItem * a, WoWItem * b) {
+      if ((int)a->slot() != (int)b->slot())
+        return (int)a->slot() < (int)b->slot();
+      return a->id() < b->id();
+    });
+    return list;
+  }
+
   std::string utf8(const QString & s)
   {
     const QByteArray b = s.toUtf8();
@@ -435,9 +454,8 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
   if (in.character)
   {
     bodyTo.partOfGeoset.assign(model->geosets.size(), -1);
-    for (WoWModel::iterator it = model->begin(); it != model->end(); ++it)
+    for (WoWItem * item : itemsInOrder(model))
     {
-      WoWItem * item = *it;
       if (!item || !item->mergedModel())
         continue;
       const auto range = model->mergedGeosetRanges.find(item->mergedModel());
@@ -462,9 +480,9 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
   // offset, then the item's own mirror), and the same rule -- what the viewport hides, the
   // export leaves out.
   size_t items = 0;
-  for (WoWModel::iterator it = model->begin(); it != model->end(); ++it)
+  for (WoWItem * worn : itemsInOrder(model))
   {
-    std::map<POSITION_SLOTS, WoWModel *> itemModels = (*it)->models();
+    std::map<POSITION_SLOTS, WoWModel *> itemModels = worn->models();
     for (auto & slot : itemModels)
     {
       WoWModel * item = slot.second;
@@ -482,9 +500,9 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
       world = world * itemMirror(item);
 
       Destination to;
-      to.fixedPart = (int)PrintPipeline::partFor(in, PrintPipeline::Attached, (int)(*it)->slot(),
-                                                 sideOf((*it)->slot(), slot.first),
-                                                 (std::max)((*it)->id(), 0), std::string());
+      to.fixedPart = (int)PrintPipeline::partFor(in, PrintPipeline::Attached, (int)worn->slot(),
+                                                 sideOf(worn->slot(), slot.first),
+                                                 (std::max)(worn->id(), 0), std::string());
       const std::vector<glm::mat4> itemBones = boneMatrices(item);
       if (collect(item, world, itemBones, to, in, sheets, counters) > 0)
         items++;

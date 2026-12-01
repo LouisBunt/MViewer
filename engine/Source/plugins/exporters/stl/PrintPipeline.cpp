@@ -32,8 +32,10 @@
 #include <istream>
 #include <limits>
 #include <locale>
+#include <map>
 #include <ostream>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #include "MeshOps.h"
@@ -175,6 +177,163 @@ namespace
   bool isPiece(Kind kind) { return isEquipment(kind) || kind == ItemModel; }
 
   bool isLoneModel(Kind kind) { return kind == Model || kind == ItemModel; }
+
+  // --- a pair in one mesh ----------------------------------------------------------------------
+  // A merged piece often carries both sides in one mesh: both gloves, both boots, both
+  // greaves. As one part its box spans the body (a pair of an orc's gloves came out
+  // "44 x 154 x 46 cm"), the page judged it too large and the cutter sliced the empty space
+  // between the hands. When the piece falls apart into pieces that each lie wholly on one
+  // side of the body's middle (Y = 0; the character faces +X, its left is +Y, as the
+  // pauldrons' sides are) and none crosses it, it is written as two parts, left and right.
+  // (With the viewport mirrored the two are named by where they lie, not by the item.)
+  // A piece with anything across the middle (a belt, a chest) stays one. Pieces are found
+  // through shared corners, positions compared exactly: the seams of a game mesh repeat
+  // the same vertex, and the same vertex is posed to the same place.
+  bool splitPair(const Part& whole, Part& left, Part& right)
+  {
+    const PrintMesh::Triangles& t = whole.tris;
+    if (t.size() < 2)
+      return false;
+    // A coordinate that is no number has no side, and would upset the ordered map below.
+    for (size_t k = 0; k < t.size(); k++)
+      for (int c = 0; c < 3; c++)
+        if (!std::isfinite(t[k].v[c].x) || !std::isfinite(t[k].v[c].y) || !std::isfinite(t[k].v[c].z))
+          return false;
+    std::map<std::tuple<float, float, float>, uint32_t> corner;
+    std::vector<uint32_t> up;
+    std::vector<uint32_t> ofTri(t.size() * 3);
+    for (size_t k = 0; k < t.size(); k++)
+      for (int c = 0; c < 3; c++)
+      {
+        const glm::vec3& v = t[k].v[c];
+        const auto key = std::make_tuple(v.x, v.y, v.z);
+        auto it = corner.find(key);
+        if (it == corner.end())
+        {
+          it = corner.insert(std::make_pair(key, (uint32_t)up.size())).first;
+          up.push_back((uint32_t)up.size());
+        }
+        ofTri[k * 3 + (size_t)c] = it->second;
+      }
+    auto root = [&up](uint32_t a) {
+      while (up[a] != a)
+      {
+        up[a] = up[up[a]];
+        a = up[a];
+      }
+      return a;
+    };
+    for (size_t k = 0; k < t.size(); k++)
+      for (int c = 1; c < 3; c++)
+      {
+        const uint32_t a = root(ofTri[k * 3]), b = root(ofTri[k * 3 + (size_t)c]);
+        if (a != b)
+          up[a] = b;
+      }
+
+    // Per piece the lowest and highest Y. A piece that reaches across the middle, or so close
+    // to it that "left" would be a guess, keeps the whole piece together.
+    float lowY = 0.0f, highY = 0.0f;
+    for (size_t k = 0; k < t.size(); k++)
+      for (int c = 0; c < 3; c++)
+      {
+        lowY = (k || c) ? (std::min)(lowY, t[k].v[c].y) : t[k].v[c].y;
+        highY = (k || c) ? (std::max)(highY, t[k].v[c].y) : t[k].v[c].y;
+      }
+    const float margin = 0.01f * (highY - lowY);
+    std::map<uint32_t, std::pair<float, float> > span;
+    for (size_t k = 0; k < t.size(); k++)
+    {
+      const uint32_t r = root(ofTri[k * 3]);
+      for (int c = 0; c < 3; c++)
+      {
+        const float y = t[k].v[c].y;
+        auto it = span.find(r);
+        if (it == span.end())
+          span.insert(std::make_pair(r, std::make_pair(y, y)));
+        else
+        {
+          it->second.first = (std::min)(it->second.first, y);
+          it->second.second = (std::max)(it->second.second, y);
+        }
+      }
+    }
+    bool anyLeft = false, anyRight = false;
+    for (const auto& kv : span)
+    {
+      if (kv.second.first > margin)
+        anyLeft = true;
+      else if (kv.second.second < -margin)
+        anyRight = true;
+      else
+        return false;
+    }
+    if (!anyLeft || !anyRight)
+      return false;
+
+    left.kind = right.kind = whole.kind;
+    left.label = right.label = whole.label;
+    left.slot = right.slot = whole.slot;
+    left.itemId = right.itemId = whole.itemId;
+    left.side = PartsReport::Left;
+    right.side = PartsReport::Right;
+    left.tris.clear();
+    right.tris.clear();
+    for (size_t k = 0; k < t.size(); k++)
+      (span[root(ofTri[k * 3])].first > margin ? left : right).tris.push_back(t[k]);
+    return true;
+  }
+
+  // The input with every merged pair split into its two sides (splitPair). Only for a
+  // recipe in pieces: in one piece it makes no difference. The order of collection is not
+  // carried over; only the export of 1.x needs it, and that one never comes here.
+  Input pairsApart(const Input& given)
+  {
+    Input out = given;
+    out.parts.clear();
+    out.order.clear();
+    for (const Part& p : given.parts)
+    {
+      Part left, right;
+      if (p.kind == Merged && p.side == PartsReport::Middle && splitPair(p, left, right))
+      {
+        out.parts.push_back(left);
+        out.parts.push_back(right);
+      }
+      else
+        out.parts.push_back(p);
+    }
+    return out;
+  }
+
+  // The order in which parts are numbered and written: the body first, then the equipment by
+  // slot (head before shoulders), left before right, then lone models. The parts come in
+  // the order the exporter met them, and the character's items are kept in an unordered set
+  // whose order follows heap addresses; without this the same outfit came out as
+  // "_01_kopf" in one run and "_03_kopf" in the next, and two exports could not be compared.
+  // The key is the one partFor() tells parts apart by, so no two parts compare equal.
+  int orderGroup(Kind kind)
+  {
+    if (kind == Body || kind == BodySheet)
+      return 0;
+    return isEquipment(kind) ? 1 : 2;
+  }
+
+  bool writtenBefore(const Part& a, const Part& b)
+  {
+    const int ga = orderGroup(a.kind), gb = orderGroup(b.kind);
+    if (ga != gb)
+      return ga < gb;
+    if (a.slot != b.slot)
+      return a.slot < b.slot;
+    if (a.side != b.side)
+      return (int)a.side < (int)b.side;
+    if (a.itemId != b.itemId)
+      return a.itemId < b.itemId;
+    if (a.kind != b.kind)
+      return (int)a.kind < (int)b.kind;
+    return a.label < b.label;
+  }
 
   // An object on its way into a file.
   struct Piece
@@ -623,13 +782,17 @@ PartsReport::Report legacyReport(const Input& in, const PrintRecipe::Recipe& rec
   return report;
 }
 
-bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& target,
+bool run(const Input& given, const PrintRecipe::Recipe& recipe, const Target& target,
          Files& files, Outcome& outcome)
 {
   outcome = Outcome();
   std::vector<std::string>& hints = outcome.report.hinweise;
-  const bool figure = in.character && in.bodyShown;
   const bool each = recipe.parts == PrintRecipe::PartsEach;
+  Input apart;
+  if (each)
+    apart = pairsApart(given);
+  const Input& in = each ? apart : given;
+  const bool figure = in.character && in.bodyShown;
 
   // --- which parts ------------------------------------------------------------------------
   // An empty list means every piece; "koerper" alone means the body alone.
@@ -657,6 +820,9 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     if (take)
       chosen.push_back(k);
   }
+  std::stable_sort(chosen.begin(), chosen.end(), [&in](size_t a, size_t b) {
+    return writtenBefore(in.parts[a], in.parts[b]);
+  });
   if (!any)
     return fail(outcome, "Nichts zu exportieren: kein sichtbares Teil mit druckbarer "
                          "Geometrie. Modell oder Teil einblenden.");

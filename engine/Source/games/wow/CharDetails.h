@@ -184,6 +184,15 @@ public:
   // CHOICE_LIST_CHANGED for each option it sets and refreshes the model once.
   void chooseForOptionsWithoutChoice();
 
+  // The counterpart for switching it OFF. Every option whose current choice is a look of a
+  // creature -- offered with the switch on, not with it off -- gets the first choice it is
+  // offered now, the one reset() would have given it; an option offered none (the eye shape)
+  // is left without a choice, as a character loaded with the switch off has it. A choice
+  // that is not offered for another reason (a collectible look an import set) is kept.
+  // Re-applies the remaining choices, because an eye colour acts through the eye shape, and
+  // refreshes the model once. Returns whether anything was changed.
+  bool dropCreatureLooks();
+
   // True while reset()/randomise() are applying a choice to every option in one
   // pass. Listeners (e.g. CharControl) must NOT trigger a full model refresh per
   // CHOICE_LIST_CHANGED during a batch -- the batch refreshes once at the end.
@@ -270,10 +279,14 @@ private:
   };
   std::map<uint, ChoiceReq> choiceReq_;
   bool meetsRequirement(uint chrCustomizationChoiceID) const;
+  // The same with the creature-look switch given rather than read: dropCreatureLooks() has
+  // to ask what would be offered with it on while it is off.
+  bool meetsRequirement(uint chrCustomizationChoiceID, bool showCreatureLooks) const;
 
   // Whether a choice is offered: it meets its requirement, and if it only acts together
   // with other choices (choiceActsWith_), one of those meets its own.
   bool isChoiceAvailable(uint chrCustomizationChoiceID) const;
+  bool isChoiceAvailable(uint chrCustomizationChoiceID, bool showCreatureLooks) const;
 
   // ChrCustomizationChoice::ID -> the choices of this model its elements are related to,
   // for the choices that have no element of their own: such a choice changes nothing

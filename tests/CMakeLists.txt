@@ -19,6 +19,13 @@ find_package(Qt5 5.13 COMPONENTS Core Gui Widgets Svg REQUIRED)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
+# The sources are UTF-8 without a BOM, as in the main build (see its CMakeLists): several of the
+# 2.0 sources and tests hold German literals with umlauts, which MSVC would otherwise read in
+# the system code page.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
+
 add_executable(whtest
   whtest/main.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../WowheadDressingRoom.cpp)
@@ -81,12 +88,9 @@ target_include_directories(animtest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/core
   ${CMAKE_CURRENT_SOURCE_DIR}/../engine/ThirdParty)
 # animated.cpp defines that clock as an export of the wow library; built here, it is this
-# program's own.
+# program's own. (The __int32 define GCC once needed here is gone: GameFile.h no longer uses
+# the MSVC spelling.)
 target_compile_definitions(animtest PRIVATE BUILDING_WOW_DLL)
-if(NOT MSVC)
-  # GameFile.h, which animated.h includes for its file type, spells a 32-bit int the MSVC way.
-  target_compile_definitions(animtest PRIVATE __int32=int)
-endif()
 target_link_libraries(animtest Qt5::Core)
 add_test(NAME animation_tracks COMMAND animtest)
 
@@ -96,3 +100,125 @@ add_test(NAME animation_tracks COMMAND animtest)
 add_executable(wdctest wdctest/main.cpp)
 target_include_directories(wdctest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/games/wow)
 add_test(NAME wdc_fields COMMAND wdctest)
+
+# ---- 2.0 ---------------------------------------------------------------------------------------
+
+# The bounds checks the engine's file readers use before they trust an offset from a game file
+# (engine/Source/games/wow/FileBounds.h). Header-only: no Qt, no game data.
+add_executable(boundstest boundstest/main.cpp)
+target_include_directories(boundstest PRIVATE ${WOW_DIR})
+add_test(NAME file_bounds COMMAND boundstest)
+
+# The item table's id lookup (engine/Source/games/wow/database.cpp) on hand-built records.
+add_executable(itemdbtest itemdbtest/main.cpp ${WOW_DIR}/database.cpp)
+target_include_directories(itemdbtest PRIVATE ${WOW_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/core)
+target_compile_definitions(itemdbtest PRIVATE BUILDING_WOW_DLL)
+target_link_libraries(itemdbtest Qt5::Core)
+add_test(NAME item_database COMMAND itemdbtest)
+
+# The table definitions the set browser depends on, read from the shipped files.
+add_executable(schematest schematest/main.cpp)
+target_link_libraries(schematest Qt5::Core)
+add_test(NAME data_schema COMMAND schematest ${CMAKE_CURRENT_SOURCE_DIR}/../engine/bin_support)
+
+# The set catalogue (Catalog.cpp) against synthetic tables in the in-tree SQLite. sqlite3.c is C,
+# so the project keeps C enabled (project() does by default).
+add_executable(catalogtest
+  catalogtest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Catalog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/core/sqlite3.c)
+target_include_directories(catalogtest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/core)
+target_compile_definitions(catalogtest PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION)
+target_link_libraries(catalogtest Qt5::Core)
+add_test(NAME catalogue COMMAND catalogtest)
+
+# The item browser itself, offscreen, with a stub database.
+add_executable(browsertest
+  browsertest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../ItemBrowser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Catalog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Theme.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../UiKit.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../resources/resources.qrc)
+target_include_directories(browsertest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(browsertest Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Svg)
+add_test(NAME item_browser COMMAND browsertest)
+set_tests_properties(item_browser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The BLP decoder and the icon cache on hand-built images.
+add_executable(icontest
+  icontest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../BlpImage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../IconCache.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../IconCache.h)
+target_include_directories(icontest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(icontest Qt5::Core Qt5::Gui)
+add_test(NAME item_icons COMMAND icontest)
+set_tests_properties(item_icons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The STL exporter's mesh library: welding, the 3MF writer and reader.
+add_executable(meshtest
+  meshtest/main.cpp
+  ${STL_DIR}/PrintMesh.cpp
+  ${STL_DIR}/MeshOps.cpp
+  ${STL_DIR}/ThreeMF.cpp)
+target_include_directories(meshtest PRIVATE
+  ${STL_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../engine/ThirdParty)
+add_test(NAME mesh_basics COMMAND meshtest)
+
+# Smoothing, wall thickness and cutting to the build volume.
+add_executable(prepmeshtest
+  prepmeshtest/main.cpp
+  ${STL_DIR}/PrintRefine.cpp
+  ${STL_DIR}/PrintShell.cpp
+  ${STL_DIR}/PrintCut.cpp
+  ${STL_DIR}/MeshOps.cpp
+  ${STL_DIR}/PrintMesh.cpp)
+target_include_directories(prepmeshtest PRIVATE
+  ${STL_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../engine/ThirdParty)
+add_test(NAME mesh_preparation COMMAND prepmeshtest)
+
+# The print recipe, the parts report and the export pipeline on synthetic parts.
+add_executable(pipelinetest
+  pipelinetest/main.cpp
+  ${STL_DIR}/PrintRecipe.cpp ${STL_DIR}/PartsReport.cpp ${STL_DIR}/PrintPipeline.cpp
+  ${STL_DIR}/PrintMesh.cpp ${STL_DIR}/MeshOps.cpp ${STL_DIR}/ThreeMF.cpp
+  ${STL_DIR}/PrintRefine.cpp ${STL_DIR}/PrintShell.cpp ${STL_DIR}/PrintCut.cpp)
+target_include_directories(pipelinetest PRIVATE ${STL_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../engine/ThirdParty)
+target_link_libraries(pipelinetest Qt5::Core)
+add_test(NAME print_pipeline COMMAND pipelinetest)
+
+# The print page, offscreen.
+add_executable(printpaneltest
+  printpaneltest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../PrintPanel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Theme.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../UiKit.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../resources/resources.qrc)
+target_include_directories(printpaneltest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/games/wow)
+target_link_libraries(printpaneltest Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Svg)
+add_test(NAME print_panel COMMAND printpaneltest)
+set_tests_properties(print_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The hand-over folder for Formwerk: names, manifest, starting the command-line tool. Starts
+# itself as a child process, so it needs a writable temporary folder.
+add_executable(handovertest
+  handovertest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Handover.cpp)
+target_include_directories(handovertest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(handovertest Qt5::Core)
+add_test(NAME handover COMMAND handovertest)
+
+# The start-up guards: working directory, OpenSSL paths, Wowhead addresses, clipboard codes.
+add_executable(safestarttest
+  safestarttest/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../SafeStart.cpp)
+target_include_directories(safestarttest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(safestarttest Qt5::Core)
+add_test(NAME safe_start COMMAND safestarttest)

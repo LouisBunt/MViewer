@@ -95,8 +95,10 @@ namespace PrintShell
   // other (the body is not cleanly closed there), closed parts that enclose next to nothing
   // (the two sides of a sheet cut into triangles differently: no edge is open, so no wall
   // is built, yet there is nothing to print; a part counts as that when it is thinner than
-  // 0.1 mm on average and holds less than a thousandth of what its area could). Empty means
-  // the wall is as requested.
+  // 0.1 mm on average and holds less than a thousandth of what its area could). The first
+  // four are put in one plain sentence ("Kleine Fehler im Spielmodell (...). Der Slicer
+  // repariert so etwas meist selbst."), the last in one of its own. Empty means the wall is
+  // as requested.
   bool offsetShell(std::vector<glm::vec3>& v, std::vector<uint32_t>& i, float wallMm,
                    bool inward, std::string* warn);
 }

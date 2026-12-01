@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -17,17 +18,31 @@
 #include <QOpenGLContext>
 #include <QPluginLoader>
 #include <QPointer>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
 #include <QTimer>
+#include <QUrl>
 #include <QWidget>
 #include <QWindow>
 
 namespace {
 
 QString g_launchDir;
+
+// The Qt variables prepare() changes for this process, and what they were before it did.
+// Programs MViewer starts get them back (childEnvironment()). The process itself keeps its
+// own values for good: Qt may read some of them again later (screen changes), and a scale
+// factor that came back would make the program draw into a corner of its viewport.
+const char* const kForcedVariables[] = { "QT_QPA_PLATFORM", "QT_AUTO_SCREEN_SCALE_FACTOR",
+                                         "QT_ENABLE_HIGHDPI_SCALING", "QT_SCALE_FACTOR",
+                                         "QT_SCREEN_SCALE_FACTORS" };
+const int kForcedCount = int(sizeof(kForcedVariables) / sizeof(kForcedVariables[0]));
+bool g_originalSet[kForcedCount] = { false, false, false, false, false };
+QByteArray g_originalValue[kForcedCount];
+bool g_originalsSaved = false;
 
 // --- command line -----------------------------------------------------------------------------
 
@@ -57,7 +72,8 @@ void absolutizeArguments(int argc, char** argv)
   for (int i = 1; i < argc - 1; ++i) {
     const QString arg = QFile::decodeName(argv[i]);
     const QString value = QFile::decodeName(argv[i + 1]);
-    if (arg == "--shot" || arg == "--cache") {
+    // --print-export and --handover came with 2.0 and name a file or folder like --shot.
+    if (arg == "--shot" || arg == "--cache" || arg == "--print-export" || arg == "--handover") {
       if (isRelativePath(value) && !value.startsWith("--"))
         argv[i + 1] = absoluteArg(value);
     } else if (arg == "--export") {                       // "<format>,<path>"
@@ -79,7 +95,7 @@ bool scriptedRun(int argc, char** argv)
 {
   for (int i = 1; i < argc; ++i)
     for (const char* option : { "--shot", "--export", "--install-blender-addon",
-                                "--install-mvlink-addon" })
+                                "--install-mvlink-addon", "--handover", "--print-export" })
       if (std::strcmp(argv[i], option) == 0)
         return true;
   return false;
@@ -168,6 +184,36 @@ QPointer<QWindow> g_surface;
 
 namespace linuxplatform {
 
+QProcessEnvironment childEnvironment()
+{
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  if (!g_originalsSaved)
+    return env;
+  for (int k = 0; k < kForcedCount; ++k) {
+    const QString name = QString::fromLatin1(kForcedVariables[k]);
+    if (g_originalSet[k])
+      env.insert(name, QString::fromLocal8Bit(g_originalValue[k]));
+    else
+      env.remove(name);
+  }
+  return env;
+}
+
+void openFolder(const QString& dir)
+{
+  // What QDesktopServices does on a desktop without a Qt platform theme of its own, but with
+  // the environment the session gave MViewer instead of the one MViewer runs Qt with.
+  QProcess opener;
+  opener.setProgram(QStringLiteral("xdg-open"));
+  opener.setArguments(QStringList() << QUrl::fromLocalFile(dir).toString());
+  opener.setProcessEnvironment(childEnvironment());
+  opener.setStandardInputFile(QProcess::nullDevice());
+  opener.setStandardOutputFile(QProcess::nullDevice());
+  opener.setStandardErrorFile(QProcess::nullDevice());
+  if (!opener.startDetached())
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
 void prepare(int argc, char** argv)
 {
   // QCoreApplication does this in its constructor. Everything below, and the first trace line
@@ -175,6 +221,12 @@ void prepare(int argc, char** argv)
   // settle on an ASCII codec for the rest of the run, and a home folder with an umlaut in it
   // would stop being found.
   setlocale(LC_ALL, "");
+
+  for (int k = 0; k < kForcedCount; ++k) {
+    g_originalSet[k] = qEnvironmentVariableIsSet(kForcedVariables[k]);
+    g_originalValue[k] = qgetenv(kForcedVariables[k]);
+  }
+  g_originalsSaved = true;
 
   const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
 

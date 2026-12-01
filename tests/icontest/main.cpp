@@ -854,9 +854,11 @@ void testForeignCacheFiles()
   QImage small(4, 4, QImage::Format_ARGB32);
   small.fill(wrong);
 
-  // 51: a picture in another format. Qt would recognise it by its content if it were let.
+  // 51: a picture in another format. A reader that is not tied to PNG could still read it.
+  // The format is named here because Qt 5.13 (the Windows build) does not fall back to the
+  // content after the PNG reader chosen by the suffix fails; Qt 5.15 does.
   CHECK(small.save(dir + QStringLiteral("/51.png"), "BMP"));
-  CHECK(QImage(dir + QStringLiteral("/51.png")).pixel(1, 1) == wrong);
+  CHECK(QImage(dir + QStringLiteral("/51.png"), "BMP").pixel(1, 1) == wrong);
 
   // 52: a sound PNG of icon size in a file far larger than this class ever writes. The PNG
   // reader stops at the end of the picture and would not mind the rest.
