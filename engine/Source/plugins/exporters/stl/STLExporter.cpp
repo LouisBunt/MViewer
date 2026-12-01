@@ -27,10 +27,12 @@
 // Includes / class Declarations
 //--------------------------------------------------------------------
 // STL
+#include <algorithm>
 #include <cmath>
-#include <cwchar>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <string>
 #include <vector>
 
 // Qt
@@ -46,13 +48,17 @@
 // Other libraries
 #include "Bone.h"
 #include "ModelRenderPass.h"
+#include "WoWItem.h"
 #include "WoWModel.h"
 
 #include "GlobalSettings.h"
 #include "logger/Logger.h"
 
 // Current library
+#include "PartsReport.h"
 #include "PrintMesh.h"
+#include "PrintPipeline.h"
+#include "PrintRecipe.h"
 
 // Namespaces used
 //--------------------------------------------------------------------
@@ -71,11 +77,12 @@ namespace
     return QLocale(QLocale::German, QLocale::Germany).toString(v, 'f', decimals);
   }
 
-  // The one number the user is asked for, and its sanity bounds. 200 mm is where a common FDM
-  // printer still resolves the details and the figure still fits the bed (DRUCK-KONZEPT.md).
-  const double DEFAULT_HEIGHT_MM = 200.0;
-  const double MIN_HEIGHT_MM = 10.0;
-  const double MAX_HEIGHT_MM = 2000.0;
+  // The sentences PrintRecipe and PrintPipeline hand back are UTF-8.
+  std::wstring fromUtf8(const std::string & s)
+  {
+    return QString::fromUtf8(s.data(), (int)s.size()).toStdWString();
+  }
+
   // Above this the figure does not fit the Z of widespread printers (MK3S 210 mm,
   // CORE One 270 mm) without being cut -- which is the slicer's job, not ours.
   const double COMMON_BUILD_HEIGHT_MM = 250.0;
@@ -167,6 +174,113 @@ namespace
 #else
     s.open(QString::fromStdWString(path).toLocal8Bit().constData(), mode | std::ios::binary);
 #endif
+  }
+
+  // The files of one export: everything PrintPipeline writes lies next to the target, under
+  // names it derives from the target's. This is the only place where those names meet a disk.
+  class TargetFolder : public PrintPipeline::Files
+  {
+    public:
+      explicit TargetFolder(const QFileInfo & target) : m_folder(target.path()) {}
+
+      std::unique_ptr<std::ostream> create(const std::string & name) override
+      {
+        std::unique_ptr<std::ofstream> out(new std::ofstream);
+        openBinary(*out, pathOf(name), std::ios::out | std::ios::trunc);
+        if (!*out)
+          return std::unique_ptr<std::ostream>();
+        return std::unique_ptr<std::ostream>(out.release());
+      }
+
+      std::unique_ptr<std::istream> open(const std::string & name) override
+      {
+        std::unique_ptr<std::ifstream> in(new std::ifstream);
+        openBinary(*in, pathOf(name), std::ios::in);
+        if (!*in)
+          return std::unique_ptr<std::istream>();
+        return std::unique_ptr<std::istream>(in.release());
+      }
+
+    private:
+      std::wstring pathOf(const std::string & name) const
+      {
+        return (m_folder + "/" + QString::fromUtf8(name.data(), (int)name.size())).toStdWString();
+      }
+
+      QString m_folder;
+  };
+
+  // Which side of the body a piece sits on. The two hand slots say it themselves, wherever
+  // the weapon hangs while sheathed; everything else goes by its attachment point.
+  PartsReport::Side sideOf(CharSlots slot, POSITION_SLOTS at)
+  {
+    if (slot == CS_HAND_RIGHT)
+      return PartsReport::Right;
+    if (slot == CS_HAND_LEFT)
+      return PartsReport::Left;
+    switch (at)
+    {
+      case ATT_LEFT_WRIST:
+      case ATT_LEFT_PALM:
+      case ATT_LEFT_ELBOW:
+      case ATT_LEFT_SHOULDER:
+      case ATT_LEFT_KNEE:
+      case ATT_LEFT_HIP:
+      case ATT_LEFT_SHOULDER_HORIZONTAL:
+      case ATT_LEFT_PALM2:
+      case ATT_LEFT_BACK_SHEATH:
+      case ATT_LEFT_BACK:
+      case ATT_LEFT_HIP_SHEATH:
+      case ATT_LEFT_FOOT:
+      case ATT_ALTERED_SHOULDER_L:
+        return PartsReport::Left;
+      case ATT_RIGHT_PALM:
+      case ATT_RIGHT_ELBOW:
+      case ATT_RIGHT_SHOULDER:
+      case ATT_RIGHT_KNEE:
+      case ATT_RIGHT_HIP:
+      case ATT_RIGHT_SHOULDER_HORIZONTAL:
+      case ATT_RIGHT_PALM2:
+      case ATT_RIGHT_BACK_SHEATH:
+      case ATT_RIGHT_BACK:
+      case ATT_RIGHT_HIP_SHEATH:
+      case ATT_RIGHT_FOOT:
+      case ATT_ALTERED_SHOULDER_R:
+        return PartsReport::Right;
+      default:
+        return PartsReport::Middle;
+    }
+  }
+
+  // The height of a character's body in model units: what a wearer's body height is divided
+  // by to get the scale of a costume. Measured on the skin alone (geoset 0) and in the bind
+  // pose, in which every character stands upright -- hair, a helmet, a raised weapon or a
+  // bow in the current pose must not make the wearer "taller" and every piece smaller. The
+  // model stands on z = 0; the skin may end above it where the feet are a geoset of their
+  // own, so the ground counts as the lower end. 0 when there is no skin to measure.
+  double bodyHeight(WoWModel * model, const std::vector<int> & partOfGeoset)
+  {
+    bool any = false;
+    float top = 0.0f, bottom = 0.0f;
+    for (size_t gi = 0; gi < model->geosets.size(); gi++)
+    {
+      const ModelGeosetHD * g = model->geosets[gi];
+      if (!g || g->id != 0)
+        continue;
+      if (gi < partOfGeoset.size() && partOfGeoset[gi] >= 0)
+        continue;   // an equipment piece merged into the mesh, not skin
+      const size_t end = (std::min)((size_t)g->vstart + g->vcount, model->origVertices.size());
+      for (size_t v = g->vstart; v < end; v++)
+      {
+        const float z = model->origVertices[v].pos.z;
+        top = any ? (std::max)(top, z) : z;
+        bottom = any ? (std::min)(bottom, z) : z;
+        any = true;
+      }
+    }
+    if (!any)
+      return 0.0;
+    return (double)top - (double)(std::min)(bottom, 0.0f);
   }
 }
 

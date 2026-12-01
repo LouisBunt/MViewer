@@ -1,5 +1,7 @@
 #include "WowheadDressingRoom.h"
 
+#include <climits>
+
 #include <QObject>
 #include <QRegularExpression>
 #include <QStringList>
@@ -20,18 +22,28 @@ int charValue(QChar c)
   return charset.indexOf(c);
 }
 
+// A real link is a few hundred characters (the longest of the test corpus has 344)
+// and expands to about as many: 136 fields of at most six characters. The link is
+// pasted text, though, and the two run-length escapes let a short one describe a very
+// long one -- 2,000 characters once kept the window frozen for seconds. Anything
+// beyond these bounds is not a dressing room.
+const int kMaxLinkChars = 2048;
+const int kMaxExpandedChars = 4096;
+
 // Base-58 number, least significant character last (WH.calc.decode.longValue).
+// Horner's rule: one pass, however long the field. A number that does not fit an int
+// is no id the game has, and reads as 0 like any other unreadable field -- never as
+// whatever the overflow leaves behind.
 int decodeNumber(const QString& s)
 {
   int result = 0;
   for (int i = 0; i < s.length(); ++i) {
-    const int value = charValue(s.at(s.length() - 1 - i));
+    const int value = charValue(s.at(i));
     if (value < 0)
       return 0;
-    int scaled = value;
-    for (int j = 0; j < i; ++j)
-      scaled *= 58;
-    result += scaled;
+    if (result > (INT_MAX - value) / 58)
+      return 0;
+    result = result * 58 + value;
   }
   return result;
 }
@@ -46,13 +58,21 @@ int decodeNumber(const QString& s)
 // reads only single-escape runs (as wow.export's does) drifts by 58 fields on any
 // character with more than 58 consecutive empty values -- which is every character
 // that uses fewer than half of the 50 customization pairs.
-QString expandEscape(const QString& s, QChar escape, const QString& replacement)
+//
+// False when the result would pass kMaxExpandedChars. Checked before anything is
+// appended, so a run of escapes costs nothing however much it claims to stand for; and
+// refused rather than cut short, because a truncated layout still decodes -- into the
+// wrong character.
+bool expandEscape(const QString& s, QChar escape, const QString& replacement,
+                  QString* out)
 {
-  QString out;
-  out.reserve(s.length());
+  out->clear();
+  out->reserve(s.length());
   for (int i = 0; i < s.length();) {
     if (s.at(i) != escape) {
-      out += s.at(i);
+      if (out->length() >= kMaxExpandedChars)
+        return false;
+      *out += s.at(i);
       ++i;
       continue;
     }
@@ -63,12 +83,15 @@ QString expandEscape(const QString& s, QChar escape, const QString& replacement)
     }
     if (i >= s.length())
       break;                        // trailing escape without a count -- drop it
+    // No overflow: `escapes` is at most the length of the link.
     const int count = charValue(s.at(i)) + (escapes - 1) * 58;
     ++i;
+    if (count > (kMaxExpandedChars - out->length()) / replacement.length())
+      return false;
     for (int n = 0; n < count; ++n)
-      out += replacement;
+      *out += replacement;
   }
-  return out;
+  return true;
 }
 
 // Wowhead's dressing-room slots 1..13 in WMV's CharSlots. Slot 14 is deliberately
@@ -216,8 +239,16 @@ bool wowhead_parse_dressing_room(const QString& url, WowheadCharacter* out, QStr
     return false;
   };
 
+  // Before anything looks at the text: every step below is bounded by this length.
+  const QString link = url.trimmed();
+  if (link.length() > kMaxLinkChars)
+    return fail(QObject::tr("Dieser Link ist zu lang für einen Anprobe-Link (%1 Zeichen, "
+                            "höchstens %2). Bitte die Adresse noch einmal aus der "
+                            "Wowhead-Anprobe kopieren.")
+                  .arg(link.length()).arg(kMaxLinkChars));
+
   const QRegularExpressionMatch match =
-    QRegularExpression("dressing-room#(.+)").match(url.trimmed());
+    QRegularExpression("dressing-room#(.+)").match(link);
   if (!match.hasMatch())
     return fail(QObject::tr("In diesem Link steht kein Anprobe-Code hinter dem '#'."));
 
@@ -228,15 +259,18 @@ bool wowhead_parse_dressing_room(const QString& url, WowheadCharacter* out, QStr
 
   // Escape expansion order does not matter: the two escapes rewrite disjoint patterns
   // and neither produces the other's escape character.
-  const QString expanded =
-    expandEscape(expandEscape(hash.mid(1), QChar('7'), QStringLiteral("08")),
-                 QChar('9'), QStringLiteral("0"));
+  QString emptyFields, expanded;
+  if (!expandEscape(hash.mid(1), QChar('7'), QStringLiteral("08"), &emptyFields)
+      || !expandEscape(emptyFields, QChar('9'), QStringLiteral("0"), &expanded))
+    return fail(QObject::tr("Der Anprobe-Code ist nicht lesbar: ausgeschrieben wäre er "
+                            "länger, als es eine Anprobe sein kann. Stammt der Link "
+                            "wirklich aus der Wowhead-Anprobe?"));
   const QStringList fields = expanded.split(QChar('8'));
 
   // Classic-era dressing rooms repurpose equipment slot 14 as Ranged; recognisable
   // only by the page address (wowhead.com/classic/dressing-room#..., /cata/, /sod/,
   // /tbc/, /wotlk/, /mop-classic/), never by the hash itself.
-  const bool classicRanged = url.contains(QRegularExpression(
+  const bool classicRanged = link.contains(QRegularExpression(
     "wowhead\\.com/(classic|era|sod|tbc|wotlk|cata|mop)[-a-z]*/",
     QRegularExpression::CaseInsensitiveOption));
 

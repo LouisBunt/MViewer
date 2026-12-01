@@ -284,4 +284,22 @@ void wow::WoWDatabase::createIndices()
   };
   for (const char * const sql : indices)
     sqlQuery(QString::fromLatin1(sql));
+
+  // The wardrobe set list: the pieces of one set (TransmogSetItem, ~75k rows) and the variants
+  // of one base set (TransmogSet, ~5k rows) are looked up on every click in the item browser.
+  // Unlike the tables above, these two exist only in a definition that declares them (12.0
+  // onwards). On an older one CREATE INDEX would fail with "no such table" -- harmless, but
+  // sqlQuery logs each failure as an error on every launch -- so these ask first.
+  struct OptionalIndex { const char * table; const char * sql; };
+  static const OptionalIndex optionalIndices[] = {
+    { "TransmogSetItem", "CREATE INDEX IF NOT EXISTS idx_tsi_set   ON TransmogSetItem(TransmogSetID)" },
+    { "TransmogSet",     "CREATE INDEX IF NOT EXISTS idx_ts_parent ON TransmogSet(ParentTransmogSetID)" },
+  };
+  for (const OptionalIndex & index : optionalIndices)
+  {
+    sqlResult present = sqlQuery(QString("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '%1' COLLATE NOCASE")
+                                   .arg(QString::fromLatin1(index.table)));
+    if (present.valid && !present.empty())
+      sqlQuery(QString::fromLatin1(index.sql));
+  }
 }

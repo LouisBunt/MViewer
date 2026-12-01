@@ -42,8 +42,16 @@
     <field type="int32" name="HdCustomGeoFileDataID" pos="9" />
   </table>
   <table name="ChrClasses">
+    <!-- Name_Lang is the class name in the client's language ("Krieger"), so the set search
+         can match a typed class word; Filename stays the language-neutral token ("WARRIOR"). -->
+    <field type="text" name="Name_Lang" pos="0" />
     <field type="text" name="Filename" pos="1" />
-	<field type="int32" name="ID" primary="yes" pos="10" />
+    <!-- ID is NOT declared primary="yes" on purpose. This table keeps its id inside the record
+         as one byte (the last field), and the reader's key path fetches four bytes for an
+         inline id: the class id came out as its low byte plus three bytes of whatever lay
+         behind it (1531665665 instead of 1). Read by position it is masked to its real
+         width. A primary key would buy nothing on 15 rows. -->
+    <field type="uint8" name="ID" pos="29" />
   </table>
   <table name="ChrRaces">
     <field type="int32" name="ID" primary="yes" />
@@ -326,8 +334,12 @@
     <field type="int8" name="OverallQualityID" pos="66" />
   </table>
   <table name="ItemAppearance">
+    <!-- DefaultIconFileDataID is THE icon source for list rows. Item.IconFileDataID is 0 for
+         every recent set piece (the icon then lives here) and its record position moved
+         between 12.0 and 12.1, so that column is deliberately not declared on Item. -->
     <field type="int32" name="ID" primary="yes" />
     <field type="int32" name="ItemDisplayInfoID" pos="1" />
+    <field type="int32" name="DefaultIconFileDataID" pos="2" />
   </table>
   <table name="ItemBonus">
     <field type="int32" name="ID" primary="yes" />
@@ -368,6 +380,42 @@
     <field type="int32" name="ID" primary="yes" />
     <field type="text" name="Name_Lang" pos="0" />
     <field type="uint32" name="ItemID" arraySize="17" pos="4" />
+  </table>
+  <!-- The wardrobe's "Sets" tab. A TransmogSet row is one colour/difficulty variant; variants
+       of one look share Name_Lang and point at their base through ParentTransmogSetID (0 on
+       the base). TransmogSetGroup names the raid or season, ItemNameDescription the variant
+       ("Mythic", "Elite"). Pieces hang off TransmogSetItem as ItemModifiedAppearance ids.
+       Positions are record field indices of the 12.1 layouts named per table; an inline ID
+       occupies an index, an id-list ID does not.
+       TransmogSetID and ParentTransmogSetID are relation columns that sit INLINE in the
+       record. They must not get relationshipData="yes": the relationship map only lists rows
+       that have a parent, so every base set would read '' and rows that exist only in the
+       copy table would lose their set. -->
+  <table name="TransmogSet">            <!-- LAYOUT C6875C71, ID inline -->
+    <field type="text"  name="Name_Lang" pos="0" />
+    <field type="int32" name="ID" primary="yes" pos="1" />
+    <field type="int32" name="ClassMask" pos="2" />
+    <field type="int32" name="Flags" pos="4" />
+    <field type="int32" name="TransmogSetGroupID" pos="5" />
+    <field type="int32" name="ItemNameDescriptionID" pos="6" />
+    <field type="int32" name="ParentTransmogSetID" pos="7" />
+    <field type="int32" name="ExpansionID" pos="9" />
+    <field type="int32" name="PatchIntroduced" pos="10" />
+    <field type="int32" name="UiOrder" pos="11" />
+  </table>
+  <table name="TransmogSetItem">        <!-- E6EFF061 -->
+    <field type="int32" name="ID" primary="yes" />
+    <field type="int32" name="TransmogSetID" pos="0" />
+    <field type="int32" name="ItemModifiedAppearanceID" pos="1" />
+    <field type="int32" name="Flags" pos="2" />
+  </table>
+  <table name="TransmogSetGroup">       <!-- EDA13DE2 -->
+    <field type="int32" name="ID" primary="yes" />
+    <field type="text" name="Name_Lang" pos="0" />
+  </table>
+  <table name="ItemNameDescription">    <!-- B616608D -->
+    <field type="int32" name="ID" primary="yes" />
+    <field type="text" name="Description_Lang" pos="0" />
   </table>
 
   <!-- Item tables - END -->

@@ -8,6 +8,7 @@
 // different objects need to access them at one point or another.
 
 // STL
+#include <cstddef>
 #include <vector>
 #include <map>
 
@@ -54,10 +55,27 @@ class _DATABASE_API_ ItemDatabase {
 public:
   ItemDatabase();
 
+  // Meant to be append-only: filled once at startup with push_back, never edited in place.
   std::vector<ItemRecord> items;
+  // Item id -> index into `items`. Maintained by getById(), which indexes whatever has been
+  // appended since its last call; nothing else needs to write it.
   std::map<int, int> itemLookup;
 
+  // The record with this id (the first one, should an id occur twice), or items[0], the
+  // "None" entry, when there is none.
+  // A list that was shortened or cleared and refilled, and a map changed by other code, are
+  // noticed and indexed afresh. The one thing not noticed is the id of an already indexed
+  // record being changed in place: the record is then not found under its new id until some
+  // other change triggers a fresh index. Clear itemLookup after such an edit.
   const ItemRecord& getById(int id);
+
+private:
+  // What getById() left behind on its last call, to tell whether list and map are still the
+  // ones it indexed: the number of leading entries of `items` that are in itemLookup, the id
+  // of the last of them, and the size of the map.
+  std::size_t indexed_ = 0;
+  std::size_t mapped_ = 0;
+  int tailId_ = 0;
 };
 
 // ============/////////////////=================/////////////////

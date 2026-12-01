@@ -1,6 +1,7 @@
 #include "GameSource.h"
 
 #include <atomic>
+#include <cstddef>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -52,6 +53,102 @@ bool isAllDigits(const QString& s)
     if (!c.isDigit())
       return false;
   return true;
+}
+
+const QDir::Filters kEverything =
+  QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
+
+// Empty with hidden and system files counted: a folder that holds nothing but a desktop.ini
+// is somebody's folder, not a free one. A folder that does not exist yet holds nothing.
+bool holdsNothing(const QString& dir)
+{
+  return QDir(dir).isEmpty(kEverything);
+}
+
+// Somebody else's folder: it holds something and does not carry the marker. Asked of every
+// folder before it becomes the cache, by the dialog and by the start alike.
+bool takenByOthers(const QString& dir)
+{
+  return !isOurCache(dir) && !holdsNothing(dir);
+}
+
+// What CASCFolder::initOnline() and CascLib put into "<cache>/<product>". Files: the two
+// version tables, the key list with its ETag, and the name CascLib downloads a version table
+// under before it renames it (SaveLocalFile). Folders: CascLib's own (CascFiles.cpp,
+// GetSubFolder; "indices" is where other CASC tools and older CascLib keep the archive indexes).
+//
+// Exact names only. The file QSaveFile leaves behind when the program dies mid-write
+// ("versions.AbCdEf") is not on the list: six letters after the dot is also "versions.backup"
+// and "versions.sqlite", and a few kilobytes that stay are cheaper than one file that goes.
+const char* const kEngineFiles[] = {
+  "versions", "cdns", "tactkeys.txt", "tactkeys.txt.etag", "versions.part", "cdns.part",
+};
+const char* const kEngineFolders[] = { "config", "data", "indices", "patch" };
+
+template <std::size_t N>
+bool oneOf(const QString& name, const char* const (&list)[N])
+{
+  for (const char* own : list)
+    if (name.compare(QLatin1String(own), Qt::CaseInsensitive) == 0)
+      return true;
+  return false;
+}
+
+// Ours by name and by kind. The name alone is not enough: a folder somebody called "versions"
+// is not the version table, and deleting by name took it with everything in it. A link under
+// one of the names counts either way -- it is removed as a link, so nothing behind it is lost.
+bool isOwnFile(const QFileInfo& info)
+{
+  return info.isSymLink() || info.isFile();
+}
+
+bool isOwnEntry(const QFileInfo& info)
+{
+  const QString name = info.fileName();
+  if (oneOf(name, kEngineFiles))
+    return isOwnFile(info);
+  if (oneOf(name, kEngineFolders))
+    return info.isSymLink() || info.isDir();
+  return false;
+}
+
+// Removes a link and never what it points at. DeleteFile() -- QFile::remove() on Windows --
+// refuses a link to a directory; RemoveDirectory() takes the link and leaves the target alone.
+bool removeLink(const QString& path)
+{
+  return QFile::remove(path) || QDir().rmdir(path);
+}
+
+// Removes one entry of ours, file or folder. A link goes as a link: following it would delete
+// what it points at, and that was never in the cache.
+bool removeEntry(const QString& path)
+{
+  const QFileInfo info(path);
+  if (info.isSymLink())
+    return removeLink(path);
+  if (!info.exists())
+    return true;
+  if (info.isDir())
+    return QDir(path).removeRecursively();
+  return QFile::remove(path);
+}
+
+// What the program keeps in a cache folder, the marker aside: the engine's entries under
+// "<dir>/<product>" and the note of the completed build. One list for what "Leeren" deletes
+// and for what the dialog measures, so the size it shows is the size a clear frees.
+QStringList ownEntries(const QString& dir)
+{
+  QStringList paths;
+  const QDir cache(dir);
+  const QDir product(cache.filePath(QString::fromLatin1(kProduct)));
+  if (!QFileInfo(product.path()).isSymLink())
+    for (const QFileInfo& entry : product.entryInfoList(kEverything))
+      if (isOwnEntry(entry))
+        paths << entry.filePath();
+  const QString build = cache.filePath(QStringLiteral("complete-build.txt"));
+  if (isOwnFile(QFileInfo(build)))
+    paths << build;
+  return paths;
 }
 
 }  // namespace
@@ -351,8 +448,11 @@ GameSource applyArguments(GameSource src, const Arguments& a)
     src.region = a.region;
   if (!a.locale.isEmpty())
     src.locale = a.locale;
+  // Like a folder picked in the dialog: one that already holds other things is not taken over,
+  // the cache gets a subfolder of its own in it. A shortcut with "--cache D:\Fotos" must not
+  // turn the photo folder into the cache.
   if (!a.cacheDir.isEmpty())
-    src.cacheDir = QDir(a.cacheDir).absolutePath();
+    src.cacheDir = cacheDirFor(QDir(a.cacheDir).absolutePath());
   return src;
 }
 
@@ -360,6 +460,8 @@ GameSource applyArguments(GameSource src, const Arguments& a)
 
 bool prepareCache(const QString& dir, QString* error)
 {
+  // Everything that keeps a folder from being the cache is cacheDirProblem()'s to say: the
+  // dialog asks the same function, so it cannot save a folder this start then refuses.
   const QString problem = cacheDirProblem(dir);
   if (!problem.isEmpty()) {
     *error = problem;
@@ -399,7 +501,10 @@ QString cacheDirProblem(const QString& dir)
   // (CheckCascBuildFileDirs). Next to a .build.info that finds the installation, not the cache.
   // Walked by name, not with QDir::cdUp(), which refuses to leave a folder that does not exist
   // yet -- and a cache folder about to be created is exactly what gets checked here.
-  for (QString path = QDir::cleanPath(QDir(dir).absolutePath());;) {
+  // From the product folder up: that one is what the engine hands to CascLib, so a cache folder
+  // whose "wow" subfolder happens to be an installation is the same mistake one level down.
+  const QString start = QDir(dir).absoluteFilePath(QString::fromLatin1(kProduct));
+  for (QString path = QDir::cleanPath(start);;) {
     if (QFile::exists(path + QStringLiteral("/.build.info")))
       return QObject::tr("Der Cache darf nicht in einer WoW-Installation liegen (%1) — dort "
                          "würde das Programm die Installation statt des Caches öffnen.")
@@ -409,15 +514,30 @@ QString cacheDirProblem(const QString& dir)
       break;
     path = parent;
   }
+  // The marker is what lets "Leeren" delete in this folder, so it must never be handed to a
+  // folder that came with contents: with --cache or a line in the ini that could be any folder
+  // on the machine. Empty, or already ours -- nothing else becomes a cache. Asked here and not
+  // only in prepareCache(), so the dialog refuses what the next start would refuse.
+  if (takenByOthers(dir))
+    return QObject::tr("»%1« enthält bereits andere Dateien und ist kein Cache-Ordner dieses "
+                       "Programms (die Datei %2 fehlt). Als Online-Cache dient nur ein leerer "
+                       "Ordner — oder einer, den MViewer selbst angelegt hat.")
+             .arg(QDir::toNativeSeparators(dir), QString::fromLatin1(kMarkerFile));
   return QString();
 }
 
 QString cacheDirFor(const QString& picked)
 {
-  const QDir d(picked);
-  if (isOurCache(picked) || d.isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden))
+  if (!takenByOthers(picked))
     return QDir::cleanPath(picked);
-  return QDir::cleanPath(d.filePath(QStringLiteral("MViewer-Cache")));
+  // A subfolder of its own -- and the same question asked of that one. An "MViewer-Cache"
+  // that is already there and not ours (its marker deleted by hand, or simply somebody's
+  // folder of that name) would be refused at the next start, so the next free name is taken.
+  const QDir parent(picked);
+  QString name = QStringLiteral("MViewer-Cache");
+  for (int n = 2; n < 100 && takenByOthers(parent.filePath(name)); ++n)
+    name = QStringLiteral("MViewer-Cache-%1").arg(n);
+  return QDir::cleanPath(parent.filePath(name));
 }
 
 QString completedBuild(const QString& dir)
@@ -445,11 +565,44 @@ bool clearCache(const QString& dir, QString* error)
                .arg(QDir::toNativeSeparators(dir), QString::fromLatin1(kMarkerFile));
     return false;
   }
-  if (!QDir(dir).removeRecursively()) {
+  // Entry by entry, and only what the program put there. The marker says the folder is a
+  // cache; it does not say that everything in it is: versions before 2.0 wrote it into any
+  // folder --cache named, contents and all, and people do save things into folders they find.
+  const QDir cache(dir);
+  bool ok = true;
+  const QString product = cache.filePath(QString::fromLatin1(kProduct));
+  const QFileInfo productInfo(product);
+  // The names deleted here are CascLib's, and an installation uses the same ones: its "Data"
+  // is the game. cacheDirProblem() keeps such a folder from becoming a cache; one marked
+  // before that check existed is left alone here.
+  if (looksLikeWoWInstall(product)) {
+    *error = QObject::tr("»%1« ist eine WoW-Installation und kein Cache — gelöscht wird dort "
+                         "nichts.").arg(QDir::toNativeSeparators(product));
+    return false;
+  }
+  if (productInfo.isSymLink())
+    ok = removeLink(product);
+  for (const QString& path : ownEntries(dir))
+    ok = removeEntry(path) && ok;
+  QDir().rmdir(product);              // fails while anything else is in it: intended
+  if (!ok) {
     *error = QObject::tr("Der Cache ließ sich nicht vollständig löschen. Läuft MViewer "
                          "noch ein zweites Mal?\n%1").arg(QDir::toNativeSeparators(dir));
     return false;
   }
+
+  // The marker goes last and only together with the folder. After a clear that stopped
+  // halfway the folder is still recognisably ours and the next attempt finishes the job; and
+  // a folder that keeps other people's files keeps the marker too, or the next online start
+  // would find it "not empty and not ours" and refuse the cache it used yesterday.
+  const QStringList markers = { QString::fromLatin1(kMarkerFile),
+                                QString::fromLatin1(kOldMarkerFile) };
+  for (const QString& name : cache.entryList(kEverything))
+    if (!markers.contains(name, Qt::CaseInsensitive))
+      return true;
+  for (const QString& name : markers)
+    QFile::remove(cache.filePath(name));
+  QDir().rmdir(dir);
   return true;
 }
 
@@ -457,12 +610,28 @@ quint64 measureCache(const QString& dir, int* files)
 {
   quint64 total = 0;
   int n = 0;
-  QDirIterator it(dir, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot,
-                  QDirIterator::Subdirectories);
-  while (it.hasNext()) {
-    it.next();
-    total += (quint64)it.fileInfo().size();
-    ++n;
+  QStringList paths = ownEntries(dir);
+  // One marker, whichever is there. A cache from before the rename carries both once it has
+  // been used again, and the dialog takes "one file" to mean "only the marker": empty.
+  const QString marker = QDir(dir).filePath(QString::fromLatin1(kMarkerFile));
+  paths << (QFile::exists(marker) ? marker
+                                  : QDir(dir).filePath(QString::fromLatin1(kOldMarkerFile)));
+  for (const QString& path : paths) {
+    const QFileInfo info(path);
+    if (info.isSymLink())
+      continue;
+    if (info.isFile()) {
+      total += (quint64)info.size();
+      ++n;
+    } else if (info.isDir()) {
+      QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot,
+                      QDirIterator::Subdirectories);
+      while (it.hasNext()) {
+        it.next();
+        total += (quint64)it.fileInfo().size();
+        ++n;
+      }
+    }
   }
   if (files)
     *files = n;

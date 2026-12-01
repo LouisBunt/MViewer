@@ -45,7 +45,9 @@ QString literal(const QString& s);
 struct Query {
   QString text;                  // the search box, as typed; see parseInput()
   int classId = 0;               // ChrClasses.ID, 0 = any. Sets only: items carry no class here.
-  QVector<int> expansions;       // ExpansionID values, empty = any
+  // ExpansionID values, empty = any. For items this and `qualities` filter on ItemSparse
+  // columns the older game definitions do not have; there they are left out of the query.
+  QVector<int> expansions;
   // Item.InventoryType values, empty = every slot that carries an appearance. The plan calls
   // this field `slots`, which cannot compile: Qt defines `slots` as a macro.
   QVector<int> slotTypes;
@@ -81,8 +83,8 @@ struct Piece {
 struct ItemHit {
   int itemId = 0;
   QString name;
-  int quality = 0;
-  int itemLevel = 0;
+  int quality = 0;               // ItemSparse.OverallQualityID; -1 where the cache does not hold it
+  int itemLevel = 0;             // 0 where the cache does not hold it
   int invType = 0;
   int iconFileId = 0;
   int sameLookCount = 0;         // items sharing this one's appearance, itself included
@@ -113,8 +115,9 @@ bool hasTransmogTables(const Runner& run);
 // Without the wardrobe tables the rows come from ItemSet, marked legacy.
 QVector<SetHit> findSets(const Runner& run, const Query& query, int* total);
 
-// The family of a set in the game's order (UiOrder): the base and its variants. Accepts the id
-// of any member. Empty when the wardrobe tables are missing.
+// The family of a set in the game's order (UiOrder): the base and everything under it, also
+// the few sets that hang off a variant instead of the base. Accepts the id of any member.
+// Empty when the wardrobe tables are missing.
 QVector<SetHit> variants(const Runner& run, int baseSetId);
 
 // What to put on, head to foot: one piece per slot (the set's primary source item, the others
@@ -122,7 +125,8 @@ QVector<SetHit> variants(const Runner& run, int baseSetId);
 // legacy reads ItemSet.ItemID1..17 instead, in table order and with modifier 0.
 QVector<Piece> pieces(const Runner& run, int setId, bool legacy);
 
-// The item list, same text rules as the sets. Prefix hits first, then by name.
+// The item list, same text rules as the sets. Prefix hits first, then by name. The 9.2 and
+// 10.x definitions give ItemSparse no quality and no level; see ItemHit for how that reads.
 QVector<ItemHit> findItems(const Runner& run, const Query& query, int* total);
 
 // Reverse lookup for "Ganzes Set anlegen": every visible set (variants included) that lists

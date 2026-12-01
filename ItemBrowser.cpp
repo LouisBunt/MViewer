@@ -3,8 +3,8 @@
 #include "UiKit.h"
 #include "ItemBrowser.h"
 
-#include <algorithm>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <QApplication>
@@ -131,7 +131,7 @@ const struct { const char* label; int id; } kClasses[] = {
 
 // What a list entry is, and where its data sits. Everything a row needs to be drawn travels
 // on the row; what it needs to be ACTED on is an index into the browser's hit vectors.
-enum { kRoleKind = Qt::UserRole, kRoleIndex, kRoleDetail, kRoleDetailTail, kRoleIcon, kRoleColour };
+enum { kRoleKind = Qt::UserRole, kRoleIndex, kRoleDetail, kRoleDetailParts, kRoleIcon, kRoleColour };
 enum RowKind { kHeading, kSetRow, kItemRow, kChipsRow };
 
 int kindOf(const QListWidgetItem* item)
@@ -181,8 +181,10 @@ QString setTitle(const catalog::SetHit& hit)
                                : QString::fromUtf8("%1 (%2)").arg(hit.name, hit.variant);
 }
 
+const char* const kDot = " · ";
+
 // "Gruppe · Variante · 9 Teile", without the parts a set does not have.
-QString setDetail(const catalog::SetHit& hit)
+QStringList setDetailParts(const catalog::SetHit& hit)
 {
   QStringList parts;
   if (!hit.group.isEmpty())
@@ -190,28 +192,55 @@ QString setDetail(const catalog::SetHit& hit)
   if (!hit.variant.isEmpty())
     parts << hit.variant;
   parts << (hit.pieceCount == 1 ? utf8("1 Teil") : utf8("%1 Teile").arg(hit.pieceCount));
-  return parts.join(utf8(" · "));
+  return parts;
 }
 
-// The end of that line which has to stay readable when the column is narrow: the variant and
-// the piece count tell two tints of one set apart, the raid's name does not.
-QString setDetailTail(const catalog::SetHit& hit)
+QString setDetail(const catalog::SetHit& hit)
 {
-  if (hit.group.isEmpty())
-    return QString();
-  const QString whole = setDetail(hit);
-  return whole.mid(hit.group.size());
+  return setDetailParts(hit).join(utf8(kDot));
 }
 
-// The id is not in the line: it is in the tooltip, and the room goes to what tells rows apart.
+// That line in a column too narrow for it. What goes first is what helps least in telling two
+// rows apart: the piece count, then the end of the raid's name. The variant stays whole --
+// it is the only difference between two tints of one set.
+QString fitDetail(const QStringList& parts, const QString& whole, const QFontMetrics& fm, int width)
+{
+  if (fm.horizontalAdvance(whole) <= width || parts.size() < 2)
+    return fm.elidedText(whole, Qt::ElideRight, width);
+  const QString dot = utf8(kDot);
+  QStringList kept = parts;
+  if (kept.size() >= 3) {
+    kept.removeLast();
+    const QString shorter = kept.join(dot);
+    if (fm.horizontalAdvance(shorter) <= width)
+      return shorter;
+  }
+  const QString tail = dot + kept.last();
+  kept.removeLast();
+  const int tailWidth = fm.horizontalAdvance(tail);
+  if (tailWidth + ui::px(48) > width)
+    return fm.elidedText(whole, Qt::ElideRight, width);
+  return fm.elidedText(kept.join(dot), Qt::ElideRight, width - tailWidth) + tail;
+}
+
+// Kept short enough for the column at its default width; the tooltip says it in full, and
+// carries the id.
 QString itemDetail(const catalog::ItemHit& hit)
 {
   QStringList parts;
   if (hit.itemLevel > 1)
     parts << utf8("Stufe %1").arg(hit.itemLevel);
   if (hit.sameLookCount > 1)
-    parts << utf8("%1× gleiches Aussehen").arg(hit.sameLookCount);
-  return parts.join(utf8(" · "));
+    parts << utf8("Aussehen %1×").arg(hit.sameLookCount);
+  return parts.join(utf8(kDot));
+}
+
+QString itemToolTip(const catalog::ItemHit& hit)
+{
+  QString tip = utf8("%1\nItem %2").arg(hit.name, QString::number(hit.itemId));
+  if (hit.sameLookCount > 1)
+    tip += utf8("\n%1 Items teilen dieses Aussehen").arg(hit.sameLookCount);
+  return tip;
 }
 
 // --- one entry of "Zuletzt" <-> one string in the ini ---------------------------------------------
@@ -314,7 +343,7 @@ private:
 
 // --- RowDelegate --------------------------------------------------------------------------------
 // Two lines beside a 32 px icon: the name, and under it what places the thing -- raid, variant
-// and piece count for a set, level and id for an item. A plain list entry has one line and a
+// and piece count for a set, level and shared look for an item. A plain list entry has one line and a
 // 16 px icon, and one line is what made every set look like every other.
 //
 // The icon is asked for while painting, so only rows that are actually on screen ever cause a
@@ -326,8 +355,14 @@ public:
     : QStyledItemDelegate(parent), icons_(icons) {}
 
   static int iconSize() { return ui::px(32); }
+  // Without a provider there are no icons to wait for (the feature is switched off, or the
+  // game data has none): the rows then do without the column instead of showing empty tiles.
+  static bool hasIcons(const std::function<QPixmap(int)>* icons) { return icons && *icons; }
   // Where a row's text starts; the chips line up with it.
-  static int textIndent() { return met::sp(met::Gap) + iconSize() + met::sp(met::Gap); }
+  static int textIndent(const std::function<QPixmap(int)>* icons)
+  {
+    return met::sp(met::Gap) + (hasIcons(icons) ? iconSize() + met::sp(met::Gap) : 0);
+  }
 
   QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const override
   {
@@ -365,13 +400,16 @@ public:
     const QWidget* w = option.widget;
     (w ? w->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, p, w);
 
+    const bool icons = hasIcons(icons_);
     const int size = iconSize();
     const QRect iconRect(r.left(), r.top() + (r.height() - size) / 2, size, size);
     const int fileId = index.data(kRoleIcon).toInt();
-    const QPixmap pm = (fileId != 0 && icons_ && *icons_) ? (*icons_)(fileId) : QPixmap();
+    const QPixmap pm = (fileId != 0 && icons) ? (*icons_)(fileId) : QPixmap();
     p->setRenderHint(QPainter::Antialiasing, true);
     p->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    if (pm.isNull()) {
+    if (!icons) {
+      // no column at all
+    } else if (pm.isNull()) {
       // Not decoded yet, or the item has none: an empty tile keeps the text column straight.
       p->setPen(QColor(tok::lineBorder));
       p->setBrush(QColor(tok::bgRaised));
@@ -388,7 +426,7 @@ public:
     const QFontMetrics tfm(titleFont);
     const QFontMetrics dfm(detailFont);
     const QString detail = index.data(kRoleDetail).toString();
-    const QRect text = r.adjusted(size + met::sp(met::Gap), 0, 0, 0);
+    const QRect text = r.adjusted(icons ? size + met::sp(met::Gap) : 0, 0, 0, 0);
     const int block = tfm.height() + (detail.isEmpty() ? 0 : met::sp(met::Tight) + dfm.height());
     int y = text.top() + (text.height() - block) / 2;
 
@@ -401,19 +439,8 @@ public:
       y += tfm.height() + met::sp(met::Tight);
       p->setFont(detailFont);
       p->setPen(QColor(tok::fgMuted));
-      // Too long for the column: shorten the front (the raid) and keep the tail (variant,
-      // pieces) whole, as long as that leaves the front something to say.
-      const QString tail = index.data(kRoleDetailTail).toString();
-      const int tailWidth = dfm.horizontalAdvance(tail);
-      QString shown;
-      if (dfm.horizontalAdvance(detail) > text.width() && !tail.isEmpty()
-          && detail.endsWith(tail) && tailWidth + ui::px(48) <= text.width())
-        shown = dfm.elidedText(detail.left(detail.size() - tail.size()), Qt::ElideRight,
-                               text.width() - tailWidth) + tail;
-      else
-        shown = dfm.elidedText(detail, Qt::ElideRight, text.width());
       p->drawText(QRect(text.left(), y, text.width(), dfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                  shown);
+                  fitDetail(index.data(kRoleDetailParts).toStringList(), detail, dfm, text.width()));
     }
     p->restore();
   }
@@ -444,7 +471,13 @@ ItemBrowser::ItemBrowser(QWidget* parent)
   for (QToolButton* b : modeBar_->findChildren<QToolButton*>())
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   connect(modeBar_, &SegmentedBar::activated, this, [this](int index) {
-    setMode(index == 0 ? Sets : Items);
+    const Mode picked = index == 0 ? Sets : Items;
+    // "Gleiches Aussehen" replaces the list without changing sides. A click on the segment
+    // that is already lit then still means "show me this list", and is the obvious way back.
+    const bool back = picked == mode_ && sameLook_;
+    setMode(picked);
+    if (back)
+      refresh();
   });
   col->addWidget(modeBar_);
 
@@ -601,6 +634,7 @@ ItemBrowser::ItemBrowser(QWidget* parent)
   col->addWidget(stack_, 1);
 
   applyMode();
+  refresh();                              // not ready yet: says so instead of showing a blank list
 }
 
 void ItemBrowser::setRunner(catalog::Runner runner)
@@ -613,6 +647,8 @@ void ItemBrowser::setRunner(catalog::Runner runner)
 void ItemBrowser::setIconProvider(std::function<QPixmap(int)> provider)
 {
   icons_ = std::move(provider);
+  if (chipRow_)
+    rebuildChips();                       // their indent follows the icon column
   list_->viewport()->update();
 }
 
@@ -632,6 +668,7 @@ void ItemBrowser::setSettingsPath(const QString& iniFile)
 
 void ItemBrowser::setMode(Mode mode)
 {
+  autoItems_ = false;                     // chosen now, whichever side it was before
   if (mode_ == mode)
     return;
   mode_ = mode;
@@ -701,6 +738,15 @@ void ItemBrowser::setSearchText(const QString& text)
 void ItemBrowser::searchEdited()
 {
   typed_ = true;
+  // On Einzelteile only because the last line named an item and no set (see refreshSets):
+  // the next line is asked of Sets first again. Staying put strands whoever types an id digit
+  // by digit on the first prefix that happens to be an item -- "2266" on the way to "22661",
+  // whose set was then never shown.
+  if (autoItems_) {
+    autoItems_ = false;
+    mode_ = Sets;
+    applyMode();
+  }
   if (recents_->isChecked())
     recents_->setChecked(false);         // typing leaves "Zuletzt"; its toggled() refreshes
   else
@@ -750,6 +796,7 @@ void ItemBrowser::clearRows()
   chipDelay_->stop();
   removeChips();
   lastTriggered_ = nullptr;
+  sameLook_ = false;
   list_->clear();
   sets_.clear();
   items_.clear();
@@ -769,7 +816,7 @@ void ItemBrowser::addSetRow(const catalog::SetHit& hit)
   item->setData(kRoleKind, kSetRow);
   item->setData(kRoleIndex, sets_.size());
   item->setData(kRoleDetail, setDetail(hit));
-  item->setData(kRoleDetailTail, setDetailTail(hit));
+  item->setData(kRoleDetailParts, setDetailParts(hit));
   item->setData(kRoleIcon, hit.iconFileId);
   // A long name is cut in the row; here it is whole, with the id one can paste elsewhere.
   item->setToolTip(utf8("%1\n%2\n%3 %4").arg(hit.name, setDetail(hit),
@@ -787,7 +834,7 @@ void ItemBrowser::addItemRow(const catalog::ItemHit& hit)
   item->setData(kRoleIcon, hit.iconFileId);
   // The colours WoW itself uses, same table as the character panel's equipment list.
   item->setData(kRoleColour, QColor(game::qualityTextColour(hit.quality)));
-  item->setToolTip(utf8("%1\nItem %2").arg(hit.name, QString::number(hit.itemId)));
+  item->setToolTip(itemToolTip(hit));
   items_.push_back(hit);
   list_->addItem(item);
 }
@@ -817,7 +864,10 @@ void ItemBrowser::refreshSets()
       probe.text = q.text;
       probe.limit = 1;
       if (!catalog::findItems(runner_, probe, nullptr).isEmpty()) {
-        setMode(Items);
+        mode_ = Items;
+        applyMode();
+        autoItems_ = true;                // not the user's choice: the next line undoes it
+        refresh();
         return;
       }
     }
@@ -873,6 +923,7 @@ void ItemBrowser::showSameLook(const catalog::ItemHit& of)
     recents_->setChecked(false);
   }
   clearRows();
+  sameLook_ = true;
   addHeading(utf8("Gleiches Aussehen wie %1").arg(of.name));
   for (const catalog::ItemHit& hit : hits)
     addItemRow(hit);
@@ -888,8 +939,6 @@ void ItemBrowser::fillRecents()
   const QStringList entries =
     s.value(QString::fromLatin1(sets ? kRecentSets : kRecentItems)).toStringList();
 
-  if (!entries.isEmpty())
-    addHeading(utf8("Zuletzt angelegt"));
   for (const QString& entry : entries) {
     const QJsonObject o = fromEntry(entry);
     const int id = o.value(QStringLiteral("id")).toInt();
@@ -917,7 +966,7 @@ void ItemBrowser::fillRecents()
       addItemRow(hit);
     }
   }
-  finishRows(utf8("%1 ZULETZT").arg(rowCount()),
+  finishRows(utf8("%1 ZULETZT ANGELEGT").arg(rowCount()),
              utf8("Noch nichts angelegt. Ein Klick auf ein Set oder ein Item legt es an."));
 }
 
@@ -1084,6 +1133,8 @@ void ItemBrowser::removeChips()
     chipRow_ = nullptr;
   }
   chipOwner_ = nullptr;
+  chipHost_ = nullptr;
+  chipWidth_ = 0;
   chipGroup_ = nullptr;                   // a child of the row's widget, gone with it
   chipSets_.clear();
   chipChoice_ = -1;
@@ -1109,7 +1160,7 @@ void ItemBrowser::rebuildChips()
 
   auto* host = new QWidget;
   auto* flow = new FlowLayout(host, met::sp(met::Snug));
-  flow->setContentsMargins(RowDelegate::textIndent(), met::sp(met::Tight),
+  flow->setContentsMargins(RowDelegate::textIndent(&icons_), met::sp(met::Tight),
                            met::sp(met::Gap), met::sp(met::Gap));
   chipGroup_ = new QButtonGroup(host);
   chipGroup_->setExclusive(true);
@@ -1128,6 +1179,7 @@ void ItemBrowser::rebuildChips()
     chipGroup_->addButton(chip, i);
     flow->addWidget(chip);
     connect(chip, &QToolButton::clicked, this, [this, i]() { activateVariant(i); });
+    chip->installEventFilter(this);       // a double click must not reach it, see eventFilter
   }
 
   chipRow_ = new QListWidgetItem;
@@ -1135,24 +1187,28 @@ void ItemBrowser::rebuildChips()
   chipRow_->setFlags(Qt::NoItemFlags);
   list_->insertItem(list_->row(cur) + 1, chipRow_);
   list_->setItemWidget(chipRow_, host);
+  chipHost_ = host;
+  host->installEventFilter(this);         // its real width arrives with the first layout
   // Measured only now: a button reports its size from the stylesheet once it has been polished
-  // in its final place, and before that it is a third smaller -- the row came out too short
-  // and cut the last line of chips off.
+  // in its final place, and before that it is a third smaller.
   for (QAbstractButton* chip : chipGroup_->buttons())
     chip->ensurePolished();
   resizeChips();
   list_->scrollToItem(chipRow_);
 }
 
+// The row is as tall as its chips need at the width the view actually gives them. That width
+// is not the viewport's: the stylesheet pads every entry, and the row's widget gets what is
+// left. Guessing it wrong by those few pixels wraps one chip more than was allowed for, and
+// the last line is cut off -- so the guess only serves until the widget has been laid out
+// once, and from then on its own width is used (see eventFilter).
 void ItemBrowser::resizeChips()
 {
-  if (!chipRow_)
+  if (!chipRow_ || !chipHost_ || !chipHost_->layout())
     return;
-  QWidget* host = list_->itemWidget(chipRow_);
-  if (!host || !host->layout())
-    return;
-  const int width = list_->viewport()->width();
-  const QSize want(width, host->layout()->heightForWidth(width));
+  const int viewport = list_->viewport()->width();
+  const int width = chipWidth_ > 0 ? chipWidth_ : viewport - 2 * met::sp(met::Gap);
+  const QSize want(viewport, chipHost_->layout()->heightForWidth(width));
   if (chipRow_->sizeHint() != want)
     chipRow_->setSizeHint(want);
 }
@@ -1209,6 +1265,31 @@ void ItemBrowser::remember(const catalog::ItemHit& hit)
 
 bool ItemBrowser::eventFilter(QObject* obj, QEvent* e)
 {
+  // The second press of a double click, anywhere in the rows. The first press has already put
+  // the thing on -- and, for a set, moved the rows: the chips of the set selected before are
+  // gone, the new ones are in, the view may have scrolled. What lies under the resting cursor
+  // now is another row or a chip, and acting on it dresses something nobody pointed at (a
+  // different set, or the White tint of the one that was meant). A double click is one gesture
+  // and gets one answer, so its second half ends here, release included. Told by the event's
+  // type rather than by a timer: a quick second click somewhere else is a click of its own.
+  const bool inRows = (list_ && obj == list_->viewport())
+                      || (chipHost_ && (obj == chipHost_ || obj->parent() == chipHost_));
+  if (inRows) {
+    if (e->type() == QEvent::MouseButtonDblClick) {
+      swallowRelease_ = true;
+      e->accept();
+      return true;
+    }
+    if (e->type() == QEvent::MouseButtonPress) {
+      swallowRelease_ = false;
+    } else if (e->type() == QEvent::MouseButtonRelease && swallowRelease_) {
+      swallowRelease_ = false;
+      chipDelay_->start();                // as for any release over the rows, see below
+      e->accept();
+      return true;
+    }
+  }
+
   if (obj == search_ && e->type() == QEvent::KeyPress) {
     // Down leaves the box for the first thing in the list, as in any search-as-you-type box.
     if (static_cast<QKeyEvent*>(e)->key() == Qt::Key_Down && rowCount() > 0) {
@@ -1232,6 +1313,11 @@ bool ItemBrowser::eventFilter(QObject* obj, QEvent* e)
         break;
       default:
         break;
+    }
+  } else if (obj == chipHost_ && chipHost_) {
+    if (e->type() == QEvent::Resize && chipWidth_ != chipHost_->width()) {
+      chipWidth_ = chipHost_->width();
+      resizeChips();
     }
   } else if (list_ && obj == list_->viewport()) {   // the search box is filtered before the list exists
     if (e->type() == QEvent::MouseButtonRelease)

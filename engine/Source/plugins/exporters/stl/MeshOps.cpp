@@ -54,16 +54,11 @@ namespace
     }
   };
 
-  // Index of the grid cell a coordinate falls in. Clamped because the cast of a huge quotient
-  // is undefined; clamped coordinates merely share a cell, the distance test still decides.
-  int64_t cellIndex(double quotient)
-  {
-    const double CELL_LIMIT = 4.0e18;
-    double q = std::floor(quotient);
-    if (q > CELL_LIMIT) q = CELL_LIMIT;
-    if (q < -CELL_LIMIT) q = -CELL_LIMIT;
-    return (int64_t)q;
-  }
+  // A float has 24 significant bits: from this many grid cells away from zero, the next float
+  // is at least a whole cell (two eps) further on. See weld().
+  const double EXACT_FROM = 16777216.0;             // 2^24
+  // Where the cell numbers of such coordinates start, far outside the grid's own +-2^24.
+  const int64_t EXACT_BASE = (int64_t)1 << 62;
 
   // The bits of a coordinate, with -0 folded onto +0 so that both name the same position.
   int64_t exactKey(float f)
@@ -88,6 +83,23 @@ namespace
       const uint32_t a = m.i[t], b = m.i[t + 1], c = m.i[t + 2];
       if (a < n && b < n && c < n)
         f(a, b, c);
+    }
+  }
+
+  // How many triangles run along each edge, whichever way round.
+  typedef std::unordered_map<uint64_t, uint32_t> EdgeUse;
+
+  void countEdges(EdgeUse& edges, uint32_t a, uint32_t b, uint32_t c)
+  {
+    const uint32_t corner[3] = {a, b, c};
+    for (int e = 0; e < 3; e++)
+    {
+      const uint32_t p = corner[e];
+      const uint32_t q = corner[(e + 1) % 3];
+      if (p == q)
+        continue;                                   // a collapsed edge is not an edge
+      const uint64_t key = (uint64_t((std::min)(p, q)) << 32) | uint64_t((std::max)(p, q));
+      edges[key]++;
     }
   }
 }
@@ -125,21 +137,32 @@ Mesh weld(const PrintMesh::Triangles& tris, float eps)
     }
     else
     {
-      int64_t lo[3], hi[3];
+      int64_t lo[3], hi[3], own[3];
       for (int axis = 0; axis < 3; axis++)
       {
         const double q = (double)p[axis] / cellSize;
-        const int64_t base = cellIndex(q);
-        const double frac = q - std::floor(q);
-        lo[axis] = hi[axis] = base;
+        if (std::fabs(q) >= EXACT_FROM)
+        {
+          // eps is smaller than the step between neighbouring floats out here, so on this axis
+          // only the very same value can be within reach: the value is its own cell. Numbering
+          // grid cells this far out ends in numbers no integer holds, and clamping those put
+          // every vertex into one cell where each lookup walked all of them -- hours for a
+          // large part when a caller passes "the smallest tolerance there is".
+          own[axis] = lo[axis] = hi[axis] = EXACT_BASE + exactKey(p[axis]);
+          continue;
+        }
+        const double whole = std::floor(q);
+        const double frac = q - whole;
+        const int64_t base = (int64_t)whole;
+        own[axis] = lo[axis] = hi[axis] = base;
         // A little generous around the middle: looking into one cell too many costs a lookup,
         // one too few costs a weld.
         if (frac <= 0.5 + 1e-9) lo[axis] = base - 1;
         if (frac >= 0.5 - 1e-9) hi[axis] = base + 1;
       }
-      home.x = cellIndex((double)p.x / cellSize);
-      home.y = cellIndex((double)p.y / cellSize);
-      home.z = cellIndex((double)p.z / cellSize);
+      home.x = own[0];
+      home.y = own[1];
+      home.z = own[2];
 
       double best = reach2;
       Cell c;
@@ -267,26 +290,59 @@ int components(const Mesh& m)
 
 size_t openEdges(const Mesh& m)
 {
-  std::unordered_map<uint64_t, uint32_t> edges;
+  EdgeUse edges;
   edges.reserve(m.i.size());
-  forEachTriangle(m, [&](uint32_t a, uint32_t b, uint32_t c) {
-    const uint32_t corner[3] = {a, b, c};
-    for (int e = 0; e < 3; e++)
-    {
-      const uint32_t p = corner[e];
-      const uint32_t q = corner[(e + 1) % 3];
-      if (p == q)
-        continue;                                   // a collapsed edge is not an edge
-      const uint64_t key = (uint64_t((std::min)(p, q)) << 32) | uint64_t((std::max)(p, q));
-      edges[key]++;
-    }
-  });
+  forEachTriangle(m, [&](uint32_t a, uint32_t b, uint32_t c) { countEdges(edges, a, b, c); });
 
   size_t open = 0;
   for (const auto& kv : edges)
     if (kv.second == 1)
       open++;
   return open;
+}
+
+bool watertight(const Mesh& m)
+{
+  EdgeUse edges;
+  edges.reserve(m.i.size());
+  glm::dvec3 lo(0.0), hi(0.0);
+  bool any = false;
+  forEachTriangle(m, [&](uint32_t a, uint32_t b, uint32_t c) {
+    if (a == b || b == c || a == c)
+      return;                                       // no area: not part of the surface
+    countEdges(edges, a, b, c);
+    const uint32_t corner[3] = {a, b, c};
+    for (int k = 0; k < 3; k++)
+    {
+      const glm::dvec3 p(m.v[corner[k]]);
+      lo = any ? (glm::min)(lo, p) : p;
+      hi = any ? (glm::max)(hi, p) : p;
+      any = true;
+    }
+  });
+  if (!any)
+    return false;
+
+  // One triangle at an edge is a hole or a rim; four are a sheet with a front and a back
+  // (two each), or two bodies glued along an edge. Only exactly two close a surface.
+  for (const auto& kv : edges)
+    if (kv.second != 2)
+      return false;
+
+  // Edges cannot tell a body from a surface folded flat onto itself (one face, modelled once
+  // per side): that needs the volume. Measured from the middle of the mesh, so that the terms
+  // do not cancel, and against the size of the mesh, because the faces of a curved two-sided
+  // sheet do not cancel to an exact zero. A real body is far above the limit -- a plate of
+  // 200 x 200 x 0.2 mm has 3e-4 of its diagonal cubed -- and rounding is far below it.
+  const glm::dvec3 middle = 0.5 * (lo + hi);
+  double six = 0.0;
+  forEachTriangle(m, [&](uint32_t a, uint32_t b, uint32_t c) {
+    const glm::dvec3 p = glm::dvec3(m.v[a]) - middle, q = glm::dvec3(m.v[b]) - middle,
+                     r = glm::dvec3(m.v[c]) - middle;
+    six += glm::dot(p, glm::cross(q, r));
+  });
+  const double diagonal = glm::length(hi - lo);
+  return std::fabs(six / 6.0) > 1e-9 * diagonal * diagonal * diagonal;
 }
 
 double volume(const Mesh& m)

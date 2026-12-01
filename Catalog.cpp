@@ -4,6 +4,7 @@
 
 #include <QChar>
 #include <QHash>
+#include <QPair>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -17,7 +18,8 @@ const int kMaxInput = 80;
 const int kMaxWords = 8;
 const int kMaxLimit = 2000;
 // How many candidate rows are checked in C++ when SQL alone cannot decide (see Word::ascii).
-// A lone "ü" matches every row as the pattern "_"; this keeps that from loading the table.
+// SQL narrows them as far as it can (see narrowing()); what is left can still be every name
+// with an "ü" in it, and this keeps that from loading the table.
 const int kVerifyCap = 20000;
 
 // Item.InventoryType values that carry an appearance, in the order a character is dressed:
@@ -89,10 +91,18 @@ int dressRank(int invType)
 // Apostrophes are dropped on both sides of every comparison. Stripping them from the needle
 // alone is the old bug; keeping them makes "dalrend" miss "Dal'Rend" and a typographic quote
 // from a web page miss the plain one in the data.
+//
+// ' and the typographic pair, plus the two accents that sit next to the apostrophe on a German
+// keyboard and get typed in its place. One table for both sides: while SQL stripped fewer of
+// them than the needle did, "lore`nial" could not find the one name spelt with a backtick.
+const ushort kApostrophes[] = {0x27, 0x2019, 0x2018, 0x60, 0xB4};
+
 bool isApostrophe(QChar c)
 {
-  const ushort u = c.unicode();
-  return u == 0x27 || u == 0x2019 || u == 0x2018 || u == 0x60 || u == 0xB4;
+  for (ushort a : kApostrophes)
+    if (c.unicode() == a)
+      return true;
+  return false;
 }
 
 QString stripApostrophes(const QString& s)
@@ -113,10 +123,22 @@ QString fold(const QString& s)
 }
 
 // The same stripping on the SQL side, around a column.
+//
+// replace() copies the name each time, and five of them around every name on every row made a
+// search as one types half again as slow. Nearly every name needs one at most: of the five
+// only the plain apostrophe and the backtick are ASCII, so a name that is as long in bytes as
+// in characters, and has no backtick, can hold none but the plain one. The others go the
+// long way.
 QString hay(const QString& column)
 {
-  return QStringLiteral("replace(replace(%1,'''',''),'%2','')")
-    .arg(column, QString(QChar(0x2019)));
+  QString all = column;
+  for (ushort a : kApostrophes)
+    all = QStringLiteral("replace(") + all + QLatin1Char(',') + literal(QString(QChar(a)))
+          + QStringLiteral(",'')");
+  return QStringLiteral("CASE WHEN length(") + column + QStringLiteral(") = length(CAST(")
+         + column + QStringLiteral(" AS BLOB)) AND ") + column
+         + QStringLiteral(" NOT LIKE '%`%' THEN replace(") + column
+         + QStringLiteral(",'''','') ELSE ") + all + QStringLiteral(" END");
 }
 
 struct Word {
@@ -124,7 +146,58 @@ struct Word {
   QString like;       // LIKE pattern body: wildcards escaped, non-ASCII as "_"
   bool ascii = true;  // false: SQL only narrows, C++ has to confirm
   int classBits = 0;  // classes this word names, as a ClassMask
+  QString glob;       // only when !ascii: the word for GLOB, see globBody()
 };
+
+// Every way `c` is spelt, itself included: "üÜ" for "ü", "bB" for "b", the character alone
+// when it has no case. Empty for half of a surrogate pair. An ASCII letter is given its two
+// forms and no more -- the Kelvin sign folds to "k" as well, but LIKE, which decides about
+// ASCII, does not know that either.
+QString spellingsOf(QChar c)
+{
+  if (c.isSurrogate())
+    return QString();
+  if (c.unicode() < 128) {
+    const QChar lower = c.toLower();
+    const QChar upper = c.toUpper();
+    return lower == upper ? QString(c) : QString(lower) + upper;
+  }
+  const uint target = QChar::toCaseFolded(uint(c.unicode()));
+  QString out;
+  for (uint u = 128; u < 0x10000; ++u)
+    if (!QChar::isSurrogate(u) && QChar::toCaseFolded(u) == target)
+      out.append(QChar(ushort(u)));
+  return out;
+}
+
+// The word as the body of a GLOB pattern. GLOB compares exactly, non-ASCII included, and
+// knows sets: each letter becomes the set of its spellings ("[üÜ][bB][eE][rR]"), which says
+// in SQL what the exact check will ask in C++. A character that cannot be put that way is
+// "?", any one character. See narrowing() for why this exists beside the LIKE pattern.
+QString globBody(const QString& word)
+{
+  // No letter has more spellings than a handful; a set longer than this is not a letter's.
+  const int kMaxSpellings = 6;
+  QString out;
+  for (int i = 0; i < word.size(); ++i) {
+    const QChar c = word.at(i);
+    const QString all = spellingsOf(c);
+    if (all.isEmpty() || all.size() > kMaxSpellings) {
+      out.append(QLatin1Char('?'));
+      // A character outside the BMP is two QChars but one "?" to SQLite.
+      if (c.isHighSurrogate() && i + 1 < word.size() && word.at(i + 1).isLowSurrogate())
+        ++i;
+    } else if (all.size() > 1) {
+      out.append(QLatin1Char('[') + all + QLatin1Char(']'));
+    } else if (c == QLatin1Char('*') || c == QLatin1Char('?') || c == QLatin1Char('[')) {
+      // GLOB has no escape character; a set of one is how its own signs are taken literally.
+      out.append(QLatin1Char('[') + QString(c) + QLatin1Char(']'));
+    } else {
+      out.append(c);
+    }
+  }
+  return out;
+}
 
 // LIKE compares ASCII letters without case and everything else byte for byte, so "über" would
 // never find "ÜBER". Each non-ASCII character becomes "_" (any one character) and the caller
@@ -162,6 +235,8 @@ QVector<Word> wordsOf(const QString& text)
     Word w;
     w.folded = bare.toCaseFolded();
     w.like = likeBody(bare, &w.ascii);
+    if (!w.ascii)
+      w.glob = globBody(bare);
     out.push_back(w);
     if (out.size() >= kMaxWords)
       break;
@@ -182,6 +257,20 @@ QString likeClause(const QString& expr, const QString& lead, const QString& body
 {
   return QStringLiteral("%1 LIKE %2 ESCAPE '\\'")
     .arg(expr, literal(lead + body + QLatin1Char('%')));
+}
+
+// "_" fits any character, so a short word lets nearly every row through: "h_" (for "hü") is
+// true of any name with an h in it, "_" (for a lone "ü") of every name there is, and on a
+// Russian or Korean client every word is nothing but "_". The exact check then sees only the
+// first kVerifyCap of those rows, by name -- and the names that do hold an Ü sort behind Z.
+// So where a word is not ASCII, SQL is also given it letter by letter in every spelling.
+// This only narrows what "_" let through; the exact check still decides.
+QStringList narrowing(const QString& expr, const Word& w)
+{
+  if (w.glob.isEmpty())
+    return QStringList();
+  return QStringList(QStringLiteral("%1 GLOB %2")
+    .arg(expr, literal(QLatin1Char('*') + w.glob + QLatin1Char('*'))));
 }
 
 // 0: the name starts with what was typed first. 1: some word of the name starts with a typed
@@ -225,14 +314,20 @@ bool hasTables(const Runner& run, const QStringList& names)
   return !r.isEmpty() && num(r.first(), 0) == names.size();
 }
 
-bool hasColumn(const Runner& run, const char* table, const char* column)
+// The columns a table has, in lower case; none when the table is missing.
+QSet<QString> columnsOf(const Runner& run, const char* table)
 {
+  QSet<QString> out;
   const Rows r = run(tagged("columns", QStringLiteral("PRAGMA table_info(%1)")
                                          .arg(QLatin1String(table))));
   for (const QStringList& row : r)
-    if (cell(row, 1).compare(QLatin1String(column), Qt::CaseInsensitive) == 0)
-      return true;
-  return false;
+    out.insert(cell(row, 1).toLower());
+  return out;
+}
+
+bool hasColumn(const Runner& run, const char* table, const char* column)
+{
+  return columnsOf(run, table).contains(QString::fromLatin1(column).toLower());
 }
 
 // ItemAppearance.DefaultIconFileDataID arrives with schema 14. A cache or a game definition
@@ -325,6 +420,34 @@ int iconRank(int invType)
   }
 }
 
+// A family is a base set and everything under it. Nearly always that is one level (the base
+// and its tints), but a few sets hang off a variant instead of the base -- and those belong
+// with the others, or they could be reached only by pasting their id.
+//
+// The base of a set's family: its parents followed upwards. Four steps is twice what the data
+// has; the bound is there so that rows pointing at each other cannot hold this up.
+int familyRoot(const Runner& run, int setId)
+{
+  int root = setId;
+  for (int step = 0; step < 4; ++step) {
+    const Rows parent = run(tagged("set-parent", QStringLiteral(
+      "SELECT ParentTransmogSetID FROM TransmogSet WHERE ID = %1").arg(root)));
+    const int up = parent.isEmpty() ? 0 : num(parent.first(), 0);
+    if (up == 0 || up == root)
+      break;
+    root = up;
+  }
+  return root;
+}
+
+// "s is in the family of `roots`, the base itself aside", for a statement that calls the set s.
+QString belowRoots(const QString& roots)
+{
+  return QStringLiteral("(s.ParentTransmogSetID IN (%1) OR s.ParentTransmogSetID IN"
+                        " (SELECT p.ID FROM TransmogSet p WHERE p.ParentTransmogSetID IN (%1)))")
+    .arg(roots);
+}
+
 // Piece count, icon and family size for the rows that will actually be shown. Done after the
 // limit, in three statements over the page, instead of as subqueries on every candidate row.
 // Sets that turn out to have no piece are removed: a hundred-odd rows of TransmogSetItem point
@@ -336,9 +459,16 @@ void decorateSets(const Runner& run, QVector<RawSet>& sets)
   if (sets.isEmpty())
     return;
   QVector<int> ids, families;
+  QHash<int, int> rootOf;                 // a row that is not a base set -> its family's base
   for (const RawSet& s : sets) {
     ids.push_back(s.hit.id);
-    families.push_back(s.parent != 0 ? s.parent : s.hit.id);
+    // The list is base sets, which are their own root and cost no question; only an id or a
+    // link brings a variant here.
+    if (s.parent != 0 && !rootOf.contains(s.parent))
+      rootOf.insert(s.parent, familyRoot(run, s.parent));
+    const int root = s.parent != 0 ? rootOf.value(s.parent) : s.hit.id;
+    if (!families.contains(root))
+      families.push_back(root);
   }
 
   const bool icons = hasIcons(run);
@@ -368,11 +498,14 @@ void decorateSets(const Runner& run, QVector<RawSet>& sets)
     }
   }
 
+  // Counted per base: a set directly under it reports the base as its parent, one a level
+  // further down reports the set in between, whose own parent is the base.
   QHash<int, int> children;
   const Rows fam = run(tagged("set-families", QStringLiteral(
-    "SELECT s.ParentTransmogSetID, COUNT(*) FROM TransmogSet s"
-    " WHERE s.ParentTransmogSetID IN (%1) AND %2 GROUP BY s.ParentTransmogSetID")
-    .arg(idList(families), QLatin1String(kSetVisible))));
+    "SELECT CASE WHEN s.ParentTransmogSetID IN (%1) THEN s.ParentTransmogSetID"
+    " ELSE (SELECT p.ParentTransmogSetID FROM TransmogSet p WHERE p.ID = s.ParentTransmogSetID)"
+    " END, COUNT(*) FROM TransmogSet s WHERE %2 AND %3 GROUP BY 1")
+    .arg(idList(families), belowRoots(idList(families)), QLatin1String(kSetVisible))));
   for (const QStringList& row : fam)
     children[num(row, 0)] = num(row, 1);
 
@@ -382,7 +515,7 @@ void decorateSets(const Runner& run, QVector<RawSet>& sets)
     const Seen seen = bySet.value(s.hit.id);
     s.hit.pieceCount = seen.slotsFilled.size();
     s.hit.iconFileId = seen.icon;
-    s.hit.variantCount = 1 + children.value(s.parent != 0 ? s.parent : s.hit.id);
+    s.hit.variantCount = 1 + children.value(s.parent != 0 ? rootOf.value(s.parent) : s.hit.id);
     if (s.hit.pieceCount > 0)
       kept.push_back(s);
   }
@@ -561,9 +694,37 @@ QHash<int, Look> looksOf(const Runner& run, const QVector<int>& itemIds)
 
 // --- items --------------------------------------------------------------------------------------
 
-const char* const kItemColumns =
-  "Item.ID, ItemSparse.Display_Lang, ItemSparse.OverallQualityID, ItemSparse.ItemLevel, "
-  "Item.InventoryType";
+// The 9.2 and 10.x definitions declare ItemSparse with its names only: no quality, no level,
+// no expansion. Naming a column that is not there fails the whole statement, and the list
+// would be empty with an error in the log for every search. So a level the table lacks reads
+// as 0, a quality as -1 (0 is a quality of its own, "poor", and would grey every name), and a
+// filter on a missing column is left out.
+struct ItemShape {
+  bool quality = false;
+  bool level = false;
+  bool expansion = false;
+};
+
+ItemShape itemShape(const Runner& run)
+{
+  const QSet<QString> cols = columnsOf(run, "ItemSparse");
+  ItemShape s;
+  s.quality = cols.contains(QStringLiteral("overallqualityid"));
+  s.level = cols.contains(QStringLiteral("itemlevel"));
+  s.expansion = cols.contains(QStringLiteral("expansionid"));
+  return s;
+}
+
+// The select list every item query shares; itemHit() reads it. `id` is how the first column is
+// written: plain, or MIN(...) when the rows are grouped by look.
+QString itemColumns(const ItemShape& shape, const char* id = "Item.ID")
+{
+  return QLatin1String(id) + QStringLiteral(", ItemSparse.Display_Lang, ")
+         + (shape.quality ? QStringLiteral("ItemSparse.OverallQualityID") : QStringLiteral("-1"))
+         + QStringLiteral(", ")
+         + (shape.level ? QStringLiteral("ItemSparse.ItemLevel") : QStringLiteral("0"))
+         + QStringLiteral(", Item.InventoryType");
+}
 // CROSS JOIN is SQLite's way of fixing the loop order: the names are walked and filtered
 // first, and Item is only looked up for the rows that survive. Left to itself the planner
 // walks Item and fetches a name for each of its 200,000 rows -- four times slower on a search.
@@ -624,7 +785,7 @@ void decorateItems(const Runner& run, QVector<ItemHit>& items)
   }
 }
 
-QStringList itemFilters(const Query& q)
+QStringList itemFilters(const Query& q, const ItemShape& shape)
 {
   QVector<int> types = q.slotTypes;
   if (types.isEmpty())
@@ -634,9 +795,9 @@ QStringList itemFilters(const Query& q)
   QStringList where;
   where << QStringLiteral("Item.InventoryType IN (%1)").arg(idList(types))
         << QStringLiteral("ItemSparse.Display_Lang <> ''");
-  if (!q.expansions.isEmpty())
+  if (!q.expansions.isEmpty() && shape.expansion)
     where << QStringLiteral("ItemSparse.ExpansionID IN (%1)").arg(idList(q.expansions));
-  if (!q.qualities.isEmpty())
+  if (!q.qualities.isEmpty() && shape.quality)
     where << QStringLiteral("ItemSparse.OverallQualityID IN (%1)").arg(idList(q.qualities));
   // Item.ClassID 4 is armour; SubclassID then names the material.
   if (!q.armor.isEmpty())
@@ -646,8 +807,8 @@ QStringList itemFilters(const Query& q)
 
 // The item list for a finished WHERE. `words` drive the ranking and, when one of them is not
 // ASCII, the exact check.
-QVector<ItemHit> runItems(const Runner& run, const QStringList& where, const QVector<Word>& words,
-                          bool groupLooks, int limit, int* total)
+QVector<ItemHit> runItems(const Runner& run, const ItemShape& shape, const QStringList& where,
+                          const QVector<Word>& words, bool groupLooks, int limit, int* total)
 {
   const QString from = QLatin1String(kItemFrom)
                        + (groupLooks ? QLatin1String(kItemLookJoin) : QLatin1String(""))
@@ -665,10 +826,7 @@ QVector<ItemHit> runItems(const Runner& run, const QStringList& where, const QVe
     // SQLite takes the other columns from the row that holds the minimum.
     const QString group = groupLooks
       ? QStringLiteral(" GROUP BY COALESCE(m.ItemAppearanceID, -Item.ID)") : QString();
-    const QString columns = groupLooks
-      ? QStringLiteral("MIN(Item.ID), ItemSparse.Display_Lang, ItemSparse.OverallQualityID,"
-                       " ItemSparse.ItemLevel, Item.InventoryType")
-      : QLatin1String(kItemColumns);
+    const QString columns = itemColumns(shape, groupLooks ? "MIN(Item.ID)" : "Item.ID");
     const Rows rows = run(tagged("items", QStringLiteral("SELECT ") + columns + from + group
       + order + QStringLiteral(" LIMIT %1").arg(limit + 1)));
     for (const QStringList& row : rows)
@@ -686,7 +844,7 @@ QVector<ItemHit> runItems(const Runner& run, const QStringList& where, const QVe
       *total = count;
   } else {
     // "_" let more through than was asked for. Check each candidate, then count and cut here.
-    const Rows rows = run(tagged("items", QStringLiteral("SELECT ") + QLatin1String(kItemColumns)
+    const Rows rows = run(tagged("items", QStringLiteral("SELECT ") + itemColumns(shape)
       + (groupLooks ? QStringLiteral(", COALESCE(m.ItemAppearanceID,0)") : QStringLiteral(", 0"))
       + from + order + QStringLiteral(" LIMIT %1").arg(kVerifyCap)));
     QHash<int, int> lookAt;              // appearance -> its row in hits
@@ -747,12 +905,18 @@ QVector<SetHit> legacySets(const Runner& run, const Parsed& in, int limit, int* 
         where << likeClause(name, pct, w.like);
       break;
     case Parsed::ItemId:
-      // The number may be a set id, an item of the set, or simply part of a name.
-      where << QStringLiteral("(ID = %1 OR %1 IN (%2) OR %3)")
-                 .arg(QString::number(in.id), legacyItemColumns(),
+      // The number may be a set id, an item of the set, or simply part of a name. Not 0 as an
+      // item, though: that is what the table holds in every slot a set does not use.
+      where << QStringLiteral("(ID = %1%2 OR %3)")
+                 .arg(QString::number(in.id),
+                      in.id > 0 ? QStringLiteral(" OR %1 IN (%2)")
+                                    .arg(QString::number(in.id), legacyItemColumns())
+                                : QString(),
                       likeClause(name, pct, QString::number(in.id)));
       break;
     case Parsed::WowheadItem:
+      if (in.id <= 0)
+        return QVector<SetHit>();        // as above: 0 would "be in" every set with a free slot
       where << QStringLiteral("%1 IN (%2)").arg(QString::number(in.id), legacyItemColumns());
       break;
     case Parsed::WowheadItemSet:
@@ -959,19 +1123,16 @@ QVector<SetHit> variants(const Runner& run, int baseSetId)
 {
   if (!run || !hasTransmogTables(run))
     return QVector<SetHit>();
-  // Any member of the family may be given; its base is one step up.
-  int base = baseSetId;
-  const Rows parent = run(tagged("set-parent", QStringLiteral(
-    "SELECT ParentTransmogSetID FROM TransmogSet WHERE ID = %1").arg(baseSetId)));
-  if (!parent.isEmpty() && num(parent.first(), 0) != 0)
-    base = num(parent.first(), 0);
+  // Any member of the family may be given.
+  const int base = familyRoot(run, baseSetId);
 
   // The game lists variants in rising UiOrder, the reverse of the main list.
   QVector<RawSet> sets = rawSets(run(tagged("variants", QStringLiteral("SELECT ")
     + QLatin1String(kSetColumns) + QLatin1String(kSetFrom)
-    + QStringLiteral(" WHERE (s.ID = %1 OR s.ParentTransmogSetID = %1) AND s.Name_Lang <> ''"
-                     " AND ((s.Flags & 1) = 0 OR s.ID = %2) ORDER BY s.UiOrder, s.ID")
-        .arg(base).arg(baseSetId))));
+    + QStringLiteral(" WHERE (s.ID = %1 OR %2) AND s.Name_Lang <> ''"
+                     " AND ((s.Flags & 1) = 0 OR s.ID = %3) ORDER BY s.UiOrder, s.ID")
+        .arg(QString::number(base), belowRoots(QString::number(base)),
+             QString::number(baseSetId)))));
   decorateSets(run, sets);
   QVector<SetHit> out = hitsOf(sets);
   for (SetHit& h : out)
@@ -1035,13 +1196,16 @@ QVector<ItemHit> findItems(const Runner& run, const Query& query, int* total)
   const QString name = hay(QLatin1String(kItemName));
   const QString pct = QStringLiteral("%");
 
-  QStringList where = itemFilters(query);
+  const ItemShape shape = itemShape(run);
+  QStringList where = itemFilters(query, shape);
   QVector<Word> words;
   switch (in.kind) {
     case Parsed::Text:
       words = wordsOf(in.text);
-      for (const Word& w : words)
+      for (const Word& w : words) {
         where << likeClause(name, pct, w.like);
+        where += narrowing(name, w);
+      }
       break;
     case Parsed::ItemId:
       // Digits are meant as an id -- that is how one is pasted out of a link or a log. The
@@ -1066,7 +1230,7 @@ QVector<ItemHit> findItems(const Runner& run, const Query& query, int* total)
       break;
     }
   }
-  return runItems(run, where, words, query.groupLooks, limit, total);
+  return runItems(run, shape, where, words, query.groupLooks, limit, total);
 }
 
 QVector<SetHit> setsContaining(const Runner& run, int itemId)
@@ -1090,7 +1254,7 @@ QVector<ItemHit> sameLook(const Runner& run, int itemId, int limit)
   if (look.appearance == 0)
     return QVector<ItemHit>();
   const Rows rows = run(tagged("same-look", QStringLiteral("SELECT DISTINCT ")
-    + QLatin1String(kItemColumns)
+    + itemColumns(itemShape(run))
     + QStringLiteral(" FROM ItemModifiedAppearance m JOIN Item ON Item.ID = m.ItemID"
                      " JOIN ItemSparse ON ItemSparse.ID = m.ItemID"
                      " WHERE m.ItemAppearanceID = %1 AND Item.InventoryType <> 0"

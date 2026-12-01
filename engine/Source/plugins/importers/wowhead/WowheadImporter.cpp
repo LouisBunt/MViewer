@@ -35,8 +35,11 @@
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTimer>
+#include <QUrl>
 
 // Irrlicht
 
@@ -64,11 +67,36 @@
 //--------------------------------------------------------------------
 
 
+// The fetch waits inside an event loop on the interface's thread: a server that goes silent
+// must not hold the window for good, and a page is never anywhere near this size.
+static const int WOWHEAD_TIMEOUT_MS = 15000;
+static const qint64 WOWHEAD_MAX_BYTES = 5 * 1024 * 1024;
+
+// The address the import will fetch: https, and a wowhead.com host. Users paste links with
+// http:// or with no scheme at all, so both are turned into https first. Any other host
+// gives an empty QUrl -- "wowhead" somewhere in the text used to be enough, which made the
+// importer fetch whatever address a pasted link named.
+static QUrl wowheadUrl(const QString & inputUrl)
+{
+  QString s = inputUrl.trimmed();
+  if (s.startsWith("http://", Qt::CaseInsensitive))
+    s.replace(0, 7, "https://");
+  else if (!s.startsWith("https://", Qt::CaseInsensitive))
+    s.prepend("https://");
+
+  const QUrl url(s);
+  const QString host = url.host().toLower();
+  if (!url.isValid() || !(host == "wowhead.com" || host.endsWith(".wowhead.com")))
+    return QUrl();
+
+  return url;
+}
+
 // Public methods
 //--------------------------------------------------------------------
 bool WowheadImporter::acceptURL(QString url) const
 {
-  return (url.indexOf("wowhead") != -1);
+  return wowheadUrl(url).isValid();
 }
 
 NPCInfos * WowheadImporter::importNPC(QString urlToGrab) const
@@ -179,13 +207,7 @@ QByteArray WowheadImporter::getURLData(QString inputUrl) const
   // with no scheme -- QUrl/QNetworkAccessManager cannot fetch a schemeless URL, which is
   // exactly the "URL cannot be reached" failure. Normalise to https:// and follow any
   // redirects (http->https, www/non-www, trailing slash).
-  QString s = inputUrl.trimmed();
-  if (s.startsWith("http://", Qt::CaseInsensitive))
-    s.replace(0, 7, "https://");
-  else if (!s.startsWith("https://", Qt::CaseInsensitive))
-    s.prepend("https://");
-
-  QUrl url(s);
+  const QUrl url = wowheadUrl(inputUrl);
   if (!url.isValid())
     return QByteArray();
 
@@ -197,7 +219,41 @@ QByteArray WowheadImporter::getURLData(QString inputUrl) const
   QEventLoop eventLoop;
   connect(response, SIGNAL(finished()), &eventLoop, SLOT(quit()));
   connect(response, SIGNAL(error(QNetworkReply::NetworkError)), &eventLoop, SLOT(quit()));
+
+  bool oversized = false;
+  connect(response, &QNetworkReply::downloadProgress, &eventLoop,
+          [&oversized, response](qint64 received, qint64) {
+            if (received > WOWHEAD_MAX_BYTES && !oversized)
+            {
+              oversized = true;
+              response->abort(); // ends the reply, and with it the loop
+            }
+          });
+  // The progress signal above comes only a few times a second, and the reply keeps all that
+  // arrives in between: a fast sender got well over a hundred megabytes in before the limit
+  // was looked at. This one comes with the data itself. (A read buffer size is no help: the
+  // reply then stops reading at the limit and the request sits there until it times out.)
+  connect(response, &QIODevice::readyRead, &eventLoop,
+          [&oversized, response]() {
+            if (response->bytesAvailable() > WOWHEAD_MAX_BYTES && !oversized)
+            {
+              oversized = true;
+              response->abort();
+            }
+          });
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  connect(&timeout, SIGNAL(timeout()), &eventLoop, SLOT(quit()));
+  timeout.start(WOWHEAD_TIMEOUT_MS);
   eventLoop.exec();
+
+  if (oversized || !response->isFinished())
+  {
+    LOG_ERROR << "Wowhead:" << (oversized ? "the page is larger than any real one, dropped." : "no answer within the time limit.");
+    response->abort();
+    response->deleteLater();
+    return QByteArray();
+  }
 
   QByteArray htmldata = response->readAll(); // Source should be stored here
   response->deleteLater();

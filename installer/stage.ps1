@@ -30,8 +30,8 @@ param(
   [string] $VcRedist   = "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT",
   # Qt5Network loads OpenSSL lazily. Without these two next to the exe every HTTPS
   # request fails with a generic transport error -- which breaks the armory, wowhead
-  # and NPC importers. There is no canonical source on a stock machine: install
-  # openssl through vcpkg, or point this at a folder that has them.
+  # and NPC importers. Empty means the pair tracked in engine\bin_support\openssl. Any
+  # other folder must hold exactly that build: the SHA-256 of both files is checked below.
   [string] $OpenSslDir = "",
   [string] $Listfile   = "",
   # The listfile is ~148 MB and dominates both staging time and installer size.
@@ -133,21 +133,46 @@ foreach ($f in @("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
 
 # --- OpenSSL, for the importers ----------------------------------------------
 # Not optional any more: the armory, wowhead and NPC imports all make HTTPS requests.
-if (-not $OpenSslDir) {
-  foreach ($cand in @("$Root/../vcpkg/installed/x64-windows/bin",
-                      "$Root/engine/bin_support/openssl")) {
-    if (Test-Path (Join-Path $cand "libssl-1_1-x64.dll")) { $OpenSslDir = $cand; break }
-  }
+#
+# The two DLLs are a private build of OpenSSL 1.1.1w; there is no download to compare them
+# against. What can be pinned is the pair tracked in engine\bin_support\openssl, and these are
+# its SHA-256 values. A DLL that differs -- swapped in the tree, or another build picked up
+# from another folder -- stops the staging here instead of travelling into the setup.
+# Replacing the build on purpose means new values here and in THIRD-PARTY-NOTICES.txt.
+$openSslSha256 = @{
+  "libssl-1_1-x64.dll"    = "6a6c3ff2d3e46522ee3f8e83bf7bd98a17e3a5efc1731215e9a214a663da6617"
+  "libcrypto-1_1-x64.dll" = "bb8113ca69026935eba6a5752955c3f8863ba7f109218d8f1c87ae8fed2c7927"
 }
-if ($OpenSslDir -and (Test-Path (Join-Path $OpenSslDir "libssl-1_1-x64.dll"))) {
+# Empty means the tracked pair and nothing else. A vcpkg folder used to be tried as well; an
+# OpenSSL built there is another build by definition and could only end in the refusal below.
+if (-not $OpenSslDir) { $OpenSslDir = Join-Path $support "openssl" }
+if (Test-Path (Join-Path $OpenSslDir "libssl-1_1-x64.dll")) {
   foreach ($f in @("libssl-1_1-x64.dll", "libcrypto-1_1-x64.dll")) {
-    Stage (Join-Path $OpenSslDir $f) $f
+    $dll = Join-Path $OpenSslDir $f
+    # Checked before the copy, so a refused file never reaches the stage folder. A missing
+    # one is left to Stage, which reports it.
+    if (Test-Path $dll) {
+      $want = $openSslSha256[$f]
+      $have = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+      if ($have -ne $want) {
+        throw ("OpenSSL not staged -- $dll is not the build this package was checked with.`n" +
+               "  SHA-256 expected  $want`n" +
+               "  SHA-256 found     $have`n" +
+               "  (pass -OpenSslDir with the tracked pair, or update the values in stage.ps1)")
+      }
+    }
+    Stage $dll $f
   }
+  # Those DLLs look for their configuration in C:\ssl, a folder any account on the machine may
+  # create, and such a file can name a DLL for OpenSSL to load. SafeStart.cpp points them at
+  # openssl.cnf next to the exe instead. This is that file; it configures nothing.
+  Stage (Join-Path $Root "installer\openssl.cnf") "openssl.cnf"
 } else {
   # A hard stop now: the online mode asks Blizzard's version service over HTTPS on every start,
   # and without these two DLLs a machine without WoW cannot start the program at all.
-  throw ("OpenSSL not staged -- no libssl-1_1-x64.dll found. Without it the online mode " +
-         "cannot start, and armory and Wowhead imports fail. Pass -OpenSslDir.")
+  throw ("OpenSSL not staged -- no libssl-1_1-x64.dll in $OpenSslDir. Without it the online " +
+         "mode cannot start, and armory and Wowhead imports fail. Restore the tracked pair in " +
+         "engine\bin_support\openssl, or pass -OpenSslDir.")
 }
 
 # --- game data definitions ---------------------------------------------------

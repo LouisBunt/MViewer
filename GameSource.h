@@ -127,25 +127,32 @@ Arguments parseArguments(const QStringList& args);   // args without the program
 
 // The source for this run: the settings, overridden by the command line. Nothing from the
 // command line is ever saved -- a script must not change what the next interactive start does.
-// A folder on the command line is taken as given, never second-guessed with a dialog.
+// A folder on the command line is taken as given, never second-guessed with a dialog. The one
+// exception is --cache: it goes through cacheDirFor(), like a folder picked in the dialog.
 GameSource applyArguments(GameSource saved, const Arguments& args);
 
 // --- the cache folder -----------------------------------------------------------------------
 
 // Creates the folder, drops the marker file into it and proves it is writable. The marker is
-// what clearCache() insists on before it deletes anything.
+// what clearCache() insists on before it deletes anything -- so it is only ever given to a
+// folder that is empty (or new) or already carries it. A folder with other contents is refused,
+// whichever way its path got here: dialog, ini or --cache.
 bool prepareCache(const QString& dir, QString* error);
 
-// True when `dir` holds the marker, i.e. this program created it. "Leeren" deletes a whole
-// folder tree; pointed at "C:\Users\Name" by mistake, that must be a refusal, not a disaster.
+// True when `dir` holds the marker, i.e. this program made it a cache. Pointed at
+// "C:\Users\Name" by mistake, "Leeren" must be a refusal, not a disaster.
 bool isOurCache(const QString& dir);
 
-// Empty, or why `dir` cannot be the cache: inside a WoW installation, CascLib's search for its
-// build files would climb out of the cache and open the installation instead.
+// Empty, or why `dir` cannot be the cache. Inside a WoW installation (or with one as its "wow"
+// subfolder), CascLib's search for its build files would open the installation instead. And a
+// folder that holds other things without carrying the marker is somebody else's. The one test
+// for the dialog and for the start: prepareCache() refuses exactly what this names.
 QString cacheDirProblem(const QString& dir);
 
 // A folder the user picked for the cache: used as-is when it is empty or already a cache,
-// otherwise a subfolder "MViewer-Cache" inside it.
+// otherwise a subfolder "MViewer-Cache" inside it -- or "MViewer-Cache-2", "-3", ... when a
+// folder of that name is there already and is not a cache either. Hidden and system files
+// count as contents.
 QString cacheDirFor(const QString& picked);
 
 // The build the last complete online open used this cache for, kept in the cache itself
@@ -156,11 +163,19 @@ QString cacheDirFor(const QString& picked);
 QString completedBuild(const QString& dir);
 void setCompletedBuild(const QString& dir, const QString& build);
 
-// Deletes the cache. Refuses without the marker. Missing folder = nothing to do = success.
+// Empties the cache. Refuses without the marker. Missing folder = nothing to do = success.
+// Deletes what the program wrote and nothing else: the engine's files and folders under
+// "<dir>/wow", complete-build.txt, and -- once nothing else is left -- the marker and the folder
+// itself. By exact name and by kind: a folder named like one of the engine's files, or a file
+// named like one of its folders, is not the engine's. Whatever else lives in the folder stays,
+// and then so does the marker: the folder remains a usable cache. False when one of the
+// program's own entries could not be removed.
 bool clearCache(const QString& dir, QString* error);
 
-// Walks the folder. Seconds on a large cache (one file per downloaded asset) -- call it off
-// the UI thread.
+// Bytes and files the program keeps in the folder: what clearCache() would delete, the marker
+// included (as one file, also where an old cache carries two), and nothing that merely lies
+// next to it. Walks the tree -- seconds on a large
+// cache (one file per downloaded asset), so call it off the UI thread.
 quint64 measureCache(const QString& dir, int* files = nullptr);
 
 // Free bytes on the drive that holds (or will hold) `dir`; -1 when unknown.

@@ -11,6 +11,7 @@
 //
 // With a path the two-piece test file is also written there, so it can be opened with other
 // readers (python3 -m zipfile, a slicer). Exit code = number of failing checks.
+#include <chrono>
 #include <clocale>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <new>
 #include <set>
 #include <sstream>
 #include <string>
@@ -191,6 +193,66 @@ void testWeldTolerance()
   CHECK(used.size() == clean.v.size());
 }
 
+// A flat grid of n x n quads as loose triangles, one unit per quad, 100 units up.
+PrintMesh::Triangles gridSoup(int n)
+{
+  PrintMesh::Triangles t;
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      quad(t, glm::vec3((float)x, (float)y, 100.0f), glm::vec3((float)x + 1.0f, (float)y, 100.0f),
+           glm::vec3((float)x + 1.0f, (float)y + 1.0f, 100.0f), glm::vec3((float)x, (float)y + 1.0f, 100.0f));
+  return t;
+}
+
+double secondsToWeld(const PrintMesh::Triangles& t, float eps, size_t& vertices)
+{
+  const std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+  vertices = MeshOps::weld(t, eps).v.size();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+}
+
+void testWeldTinyTolerance()
+{
+  // A tolerance below the step between two floats is "identical positions only", like 0 ...
+  const float tiny[] = {1e-20f, (std::numeric_limits<float>::min)(), std::numeric_limits<float>::denorm_min()};
+  const glm::vec3 at(5.0f, -7.0f, 3.0f);
+  const glm::vec3 next(std::nextafter(5.0f, 6.0f), -7.0f, 3.0f);
+  for (size_t k = 0; k < sizeof(tiny) / sizeof(tiny[0]); k++)
+  {
+    CHECK(verticesWith(at, at, tiny[k]) == 4);
+    CHECK(verticesWith(at, next, tiny[k]) == 5);
+    CHECK(verticesWith(next, at, tiny[k]) == 5);
+  }
+  // ... but still a distance where the coordinates are fine enough to have one: here x and y
+  // are far beyond the tolerance's resolution and z is not.
+  CHECK(verticesWith(glm::vec3(5.0f, -7.0f, 0.0f), glm::vec3(5.0f, -7.0f, 5e-21f), 1e-20f) == 4);
+  CHECK(verticesWith(glm::vec3(5.0f, -7.0f, 0.0f), glm::vec3(5.0f, -7.0f, 2e-20f), 1e-20f) == 5);
+  CHECK(verticesWith(glm::vec3(5.0f, -7.0f, 0.0f), glm::vec3(next.x, -7.0f, 5e-21f), 1e-20f) == 5);
+  // The same where the coordinates outgrow the grid (2^24 cells of 2 eps each). With eps =
+  // 2^-20 that is at 32; floats are eps apart below 16, 2 eps apart from 16 and 4 eps from 32.
+  const float fine = std::ldexp(1.0f, -20);
+  CHECK(verticesWith(glm::vec3(16.0f - fine, 0, 0), glm::vec3(16.0f, 0, 0), fine) == 4);
+  CHECK(verticesWith(glm::vec3(16.0f, 0, 0), glm::vec3(16.0f + 2.0f * fine, 0, 0), fine) == 5);
+  CHECK(verticesWith(glm::vec3(32.0f - 2.0f * fine, 0, 0), glm::vec3(32.0f, 0, 0), fine) == 5);
+  CHECK(verticesWith(glm::vec3(32.0f, 0, 0), glm::vec3(32.0f - 2.0f * fine, 0, 0), fine) == 5);
+  CHECK(verticesWith(glm::vec3(32.0f, 0, 0), glm::vec3(32.0f, 0, 0), fine) == 4);
+  CHECK(verticesWith(glm::vec3(32.0f, 0, 0), glm::vec3(32.0f + 4.0f * fine, 0, 0), fine) == 5);
+  CHECK(glm::vec3(16.0f - fine, 0, 0) != glm::vec3(16.0f, 0, 0));      // the test's own premise
+
+  // And it costs what any other tolerance costs. With all vertices clamped into one grid cell
+  // every lookup walks every vertex: a second here, hours for a refined part. Measured against
+  // an ordinary tolerance on the same mesh, so the speed of the machine cancels out.
+  const PrintMesh::Triangles grid = gridSoup(160);
+  size_t ordinary = 0, smallest = 0, none = 0;
+  const double reference = secondsToWeld(grid, 1e-3f, ordinary);
+  const double seconds = secondsToWeld(grid, (std::numeric_limits<float>::min)(), smallest);
+  secondsToWeld(grid, 0.0f, none);
+  CHECK(ordinary == 161 * 161 && smallest == ordinary && none == ordinary);
+  if (!(seconds <= 20.0 * reference + 0.5))
+    std::printf("  weld: %.3f s with the smallest tolerance, %.3f s with 0.001\n", seconds, reference);
+  CHECK(seconds <= 20.0 * reference + 0.5);
+}
+
 void testWeldSeams()
 {
   // What a real model looks like: every face brings its own copy of each corner, and the
@@ -268,6 +330,132 @@ void testOpenEdges()
   CHECK(MeshOps::openEdges(MeshOps::Mesh()) == 0);
 }
 
+// A sheet of n x n quads with every face present twice, once per side, the way two-sided
+// cloth can be modelled. `bend` lifts it out of the plane; the back faces start at another
+// corner than the front ones, as an exporter is free to write them.
+PrintMesh::Triangles twoSidedSheet(int n, float bend, const glm::vec3& offset)
+{
+  PrintMesh::Triangles t;
+  const glm::mat4 same(1.0f);
+  std::vector<glm::vec3> p((size_t)(n + 1) * (size_t)(n + 1));
+  for (int y = 0; y <= n; y++)
+    for (int x = 0; x <= n; x++)
+    {
+      const float u = 3.7f * (float)x, v = 2.9f * (float)y;
+      p[(size_t)y * (size_t)(n + 1) + (size_t)x] =
+        offset + glm::vec3(u, v, bend * std::sin(0.13f * u) * std::cos(0.11f * v));
+    }
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+    {
+      const size_t k = (size_t)y * (size_t)(n + 1) + (size_t)x;
+      const glm::vec3 a = p[k], b = p[k + 1], c = p[k + (size_t)n + 2], d = p[k + (size_t)n + 1];
+      PrintMesh::appendTriangle(t, same, a, b, c);
+      PrintMesh::appendTriangle(t, same, a, c, d);
+      PrintMesh::appendTriangle(t, same, c, b, a);
+      PrintMesh::appendTriangle(t, same, d, c, a);
+    }
+  return t;
+}
+
+void testWatertight()
+{
+  // A body: closed, whichever way it faces, wherever it sits, however thin, hollow or in
+  // several pieces.
+  PrintMesh::Triangles t;
+  box(t, glm::vec3(0.0f), glm::vec3(2, 3, 4));
+  MeshOps::Mesh m = MeshOps::weld(t, 1e-4f);
+  CHECK(MeshOps::watertight(m));
+  PrintMesh::translate(t, glm::vec3(5000.0f, -7000.0f, 9000.0f));
+  CHECK(MeshOps::watertight(MeshOps::weld(t, 1e-4f)));
+
+  t.clear();
+  box(t, glm::vec3(0.0f), glm::vec3(2, 3, 4), true);
+  CHECK(MeshOps::watertight(MeshOps::weld(t, 1e-4f)));
+
+  t.clear();
+  box(t, glm::vec3(300.0f, 300.0f, 10.0f), glm::vec3(500.0f, 500.0f, 10.2f));
+  CHECK(MeshOps::watertight(MeshOps::weld(t, 1e-4f)));
+
+  t.clear();
+  box(t, glm::vec3(0.0f), glm::vec3(4.0f));
+  box(t, glm::vec3(1.0f), glm::vec3(3.0f), true);
+  box(t, glm::vec3(10.0f), glm::vec3(11.0f));
+  CHECK(MeshOps::watertight(MeshOps::weld(t, 1e-4f)));
+
+  // Not a body: nothing, a hole, a sheet.
+  CHECK(!MeshOps::watertight(MeshOps::Mesh()));
+  m.i.resize(m.i.size() - 6);
+  CHECK(!MeshOps::watertight(m));
+  t.clear();
+  quad(t, glm::vec3(0.0f), glm::vec3(10, 0, 0), glm::vec3(10, 10, 0), glm::vec3(0, 10, 0));
+  CHECK(!MeshOps::watertight(MeshOps::weld(t, 1e-4f)));
+
+  // The trap: a sheet with a front and a back. Every rim edge has its two triangles, so no
+  // edge is open -- and there is nothing inside for a slicer to fill. Flat or curved, at the
+  // origin or away from it (where the two sides no longer cancel to an exact zero volume).
+  const glm::vec3 places[] = {glm::vec3(0.0f), glm::vec3(123.4f, -77.7f, 900.1f)};
+  const float bends[] = {0.0f, 40.0f};
+  for (int place = 0; place < 2; place++)
+    for (int bend = 0; bend < 2; bend++)
+    {
+      m = MeshOps::weld(twoSidedSheet(12, bends[bend], places[place]), 1e-4f);
+      CHECK(m.v.size() == 13 * 13 && m.i.size() == 12 * 12 * 4 * 3);
+      CHECK(MeshOps::openEdges(m) == 0);
+      CHECK(MeshOps::components(m) == 1);
+      CHECK(!MeshOps::watertight(m));
+    }
+  // One doubled triangle has no edge with more than two triangles; only its volume tells.
+  m = MeshOps::Mesh();
+  m.v.push_back(glm::vec3(100.25f, 7.5f, -3.125f));
+  m.v.push_back(glm::vec3(117.3f, 9.1f, 2.7f));
+  m.v.push_back(glm::vec3(104.9f, 31.6f, 12.2f));
+  const uint32_t doubled[] = {0, 1, 2, 1, 0, 2};
+  m.i.assign(doubled, doubled + 6);
+  CHECK(MeshOps::openEdges(m) == 0);
+  CHECK(!MeshOps::watertight(m));
+  // ... and for forty loose ones away from the origin that volume is not an exact zero but
+  // what rounding leaves of it (around 1e-12 here), so "volume() != 0" would not do.
+  m = MeshOps::Mesh();
+  Noise noise(99);
+  for (uint32_t k = 0; k < 40; k++)
+  {
+    const glm::vec3 at(400.0f + 30.0f * noise.unit(), -250.0f + 30.0f * noise.unit(), 120.0f + 30.0f * noise.unit());
+    for (int corner = 0; corner < 3; corner++)
+      m.v.push_back(at + 9.0f * glm::vec3(noise.unit(), noise.unit(), noise.unit()));
+    const uint32_t scale[] = {3 * k, 3 * k + 1, 3 * k + 2, 3 * k + 2, 3 * k + 1, 3 * k};
+    m.i.insert(m.i.end(), scale, scale + 6);
+  }
+  CHECK(MeshOps::openEdges(m) == 0 && MeshOps::components(m) == 40);
+  CHECK(!MeshOps::watertight(m));
+
+  // A body with a two-sided fin on it is not one either: the fin would vanish in the slicer.
+  t.clear();
+  box(t, glm::vec3(0.0f), glm::vec3(50.0f));
+  const PrintMesh::Triangles fin = twoSidedSheet(3, 0.0f, glm::vec3(60.0f, 0.0f, 0.0f));
+  t.insert(t.end(), fin.begin(), fin.end());
+  m = MeshOps::weld(t, 1e-4f);
+  CHECK(MeshOps::openEdges(m) == 0 && MeshOps::volume(m) > 1000.0);
+  CHECK(!MeshOps::watertight(m));
+
+  // Two bodies glued along one edge: that edge has four triangles, and which two belong
+  // together is anybody's guess.
+  t.clear();
+  box(t, glm::vec3(0.0f), glm::vec3(1.0f));
+  box(t, glm::vec3(1.0f, 1.0f, 0.0f), glm::vec3(2.0f, 2.0f, 1.0f));
+  m = MeshOps::weld(t, 1e-4f);
+  CHECK(m.v.size() == 14 && MeshOps::openEdges(m) == 0);
+  CHECK(!MeshOps::watertight(m));
+
+  // A triangle without area changes nothing, an index without a vertex is skipped.
+  t.clear();
+  box(t, glm::vec3(0.0f), glm::vec3(2, 3, 4));
+  m = MeshOps::weld(t, 1e-4f);
+  m.i.push_back(0); m.i.push_back(0); m.i.push_back(1);
+  m.i.push_back(0); m.i.push_back(1); m.i.push_back(99);
+  CHECK(MeshOps::watertight(m));
+}
+
 void testVolume()
 {
   PrintMesh::Triangles t;
@@ -277,6 +465,21 @@ void testVolume()
   // Where the body sits does not matter, as long as it is closed.
   PrintMesh::translate(t, glm::vec3(1000, -2000, 3000));
   CHECK(about(MeshOps::volume(MeshOps::weld(t, 1e-4f)), 24.0, 1e-6));
+
+  // Not even with coordinates that are no round numbers. Here the twelve terms are around
+  // 1e10 each and nearly cancel: summed in float the result would be off by hundreds. The
+  // box is still a box after the move (every corner of a face gets the same rounding), so
+  // its volume is the product of its sides as they are stored.
+  PrintMesh::Triangles odd;
+  box(odd, glm::vec3(0.1f, 0.2f, 0.3f), glm::vec3(2.3f, 3.1f, 4.7f));
+  PrintMesh::translate(odd, glm::vec3(1234.567f, -2345.678f, 3456.789f));
+  const MeshOps::Mesh moved = MeshOps::weld(odd, 0.0f);
+  CHECK(moved.v.size() == 8);
+  const PrintMesh::Bounds sides = boundsOf(moved);
+  const double expected = ((double)sides.max.x - (double)sides.min.x) * ((double)sides.max.y - (double)sides.min.y) *
+                          ((double)sides.max.z - (double)sides.min.z);
+  CHECK(about(expected, 2.2 * 2.9 * 4.4, 0.01));
+  CHECK(about(MeshOps::volume(moved), expected, 1e-3));
 
   // Inside out is negative: the sign is the winding test.
   PrintMesh::Triangles inverted;
@@ -696,6 +899,34 @@ void testNames()
   for (size_t k = 0; k < count && k < model.objects.size(); k++)
     CHECK(model.objects[k].name == names[k]);
 
+  // White space is more than the space bar. Formwerk trims names the JavaScript way before
+  // it compares them, so a no-break space at the end must not make a second "Helm", and a
+  // name made of such characters is an empty one. U+200B (zero width space) is the counter
+  // example: JavaScript keeps it, so it stays and keeps the name apart.
+  const char* spaced[] = {
+    "Helm", "Helm\xC2\xA0", "\xE3\x80\x80Helm", "\xC2\xA0", "\xEF\xBB\xBF\xE2\x80\xA8\xE2\x80\xA9",
+    "Bein\xE2\x80\xAFlinks", "Arm\xE1\x9A\x80", "\xE2\x81\x9FRock", "Knie\xE2\x80\x80",
+    "Hand\xE2\x80\x8A", "Hand\xE2\x80\x8B"};
+  const char* trimmed[] = {
+    "Helm", "Helm (2)", "Helm (3)", "Teil", "Teil (2)",
+    "Bein links", "Arm", "Rock", "Knie",
+    "Hand", "Hand\xE2\x80\x8B"};
+  const size_t spacedCount = sizeof(spaced) / sizeof(spaced[0]);
+  parts.clear();
+  for (size_t k = 0; k < spacedCount; k++)
+    parts.push_back(ThreeMF::Part{spaced[k], &helm});
+  const std::vector<std::string> plain = ThreeMF::objectNames(parts);
+  CHECK(plain.size() == spacedCount);
+  for (size_t k = 0; k < spacedCount && k < plain.size(); k++)
+  {
+    if (plain[k] != trimmed[k])
+      std::printf("  spaced name %d: got \"%s\", expected \"%s\"\n", (int)k, plain[k].c_str(), trimmed[k]);
+    CHECK(plain[k] == trimmed[k]);
+  }
+  CHECK(readBack(written(parts), model) && model.objects.size() == spacedCount);
+  for (size_t k = 0; k < spacedCount && k < model.objects.size(); k++)
+    CHECK(model.objects[k].name == plain[k]);
+
   // Fifty pieces with one name: fifty different names.
   parts.assign(50, ThreeMF::Part{"Platte", &shoulder});
   const std::vector<std::string> plates = ThreeMF::objectNames(parts);
@@ -746,6 +977,18 @@ void testRefusals()
   parts.push_back(ThreeMF::Part{"Helm", &helm});
   parts.push_back(ThreeMF::Part{"Nichts", nullptr});
   CHECK(refused(parts));                                            // a part without a mesh
+
+  // ... which is what a part is until it is given one, whatever was in its memory before.
+  // (Placement new without braces: the part is built the way "ThreeMF::Part p;" builds it.)
+  alignas(ThreeMF::Part) unsigned char memory[sizeof(ThreeMF::Part)];
+  std::memset(memory, 0xFF, sizeof(memory));
+  ThreeMF::Part* fresh = new (memory) ThreeMF::Part;
+  CHECK(fresh->mesh == nullptr);
+  fresh->name = "Vergessen";
+  std::vector<ThreeMF::Part> forgotten(parts);
+  forgotten[1] = *fresh;
+  fresh->~Part();
+  CHECK(refused(forgotten));
 
   MeshOps::Mesh empty;
   parts[1].mesh = &empty;
@@ -841,9 +1084,11 @@ int main(int argc, char** argv)
 {
   testWeldBox();
   testWeldTolerance();
+  testWeldTinyTolerance();
   testWeldSeams();
   testComponents();
   testOpenEdges();
+  testWatertight();
   testVolume();
   testBadIndices();
   testContainer(argc > 1 ? argv[1] : nullptr);

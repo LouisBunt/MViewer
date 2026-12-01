@@ -1,0 +1,9 @@
+# OpenSSL configuration for MViewer. Deliberately without a single setting.
+#
+# The OpenSSL libraries next to MViewer.exe were built to read their configuration from
+# C:/ssl/openssl.cnf, a folder that does not exist on a normal Windows and that, as a rule,
+# any account on the machine may create. Such a file can name a DLL for OpenSSL to load.
+# MViewer therefore points OpenSSL at this file instead (SafeStart.cpp sets OPENSSL_CONF
+# at start), and this file asks for nothing: no engine, no module, no changed default.
+#
+# Leave it as it is. Nothing in MViewer is configured here.

@@ -147,6 +147,14 @@ char * CASC_SOCKET::ReadResponse(const char * request, size_t request_length, CA
             total_received += bytes_received;
             server_response[total_received] = 0;
 
+            // The size check further down only sees a response that states its length. One
+            // that states none grew this buffer for as long as the sender kept sending.
+            if(total_received > CASC_MAX_ONLINE_FILE_SIZE)
+            {
+                dwErrCode = ERROR_NOT_ENOUGH_MEMORY;
+                break;
+            }
+
             // Parse the MIME response
             if(MimeResponse.ParseResponse(server_response, total_received, false))
             {

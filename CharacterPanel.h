@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include <QString>
 #include <QWidget>
 
 #include "metaclasses/Observer.h"
@@ -17,6 +18,21 @@ class ElidedLabel;
 class QLineEdit;
 class QSpinBox;
 class QVBoxLayout;
+
+// One piece of an outfit put on in one go. modifierId is the ItemAppearanceModifierID,
+// the tint a set variant (Normal, Heroic, Mythic ...) picks on an item id they all share.
+struct EquipRequest { int itemId; int modifierId; };
+
+// What one slot wears, for a list that has to say what can be printed. slot is the
+// engine's CharSlots value; itemId is 0 for a piece without one (an NPC's outfit). kind:
+//   0 own model    -- geometry of its own (helmet, shoulders, weapon, merged mesh)
+//   1 body surface -- no model, but its look switches the body to another geoset (sleeves,
+//                     a robe's skirt, boot shafts, a cloak, a tabard): printed WITH the body
+//   2 texture only -- painted onto the skin, or nothing to see at all (most plate chest
+//                     and leg pieces, bracers): leaves no trace in a print
+// 1 or 2 is decided per piece from the geoset groups of the look it shows right now, not
+// by the slot -- a breastplate is far more often paint than shape.
+struct WornPiece { int slot; int itemId; QString name; int kind; };
 
 // The character customization column.
 //
@@ -33,6 +49,9 @@ class CharacterPanel : public QWidget, public Observer
   Q_OBJECT
 
 public:
+  using EquipRequest = ::EquipRequest;   // either spelling names the same type
+  using WornPiece = ::WornPiece;
+
   explicit CharacterPanel(QWidget* parent = nullptr);
 
   void setModel(WoWModel* model);
@@ -45,7 +64,8 @@ public:
 
   void onEvent(Event* e) override;
 
-  // Public so a headless run can exercise the same path the id field uses.
+  // Public so a headless run can exercise the same path the id field uses. Silent,
+  // unlike the field: see notice().
   void equip(int itemId) { equipById(itemId); }
 
   // Re-read everything from the model. Needed after something OTHER than this panel
@@ -53,6 +73,18 @@ public:
   void refresh();
 
   void clearEquipment();
+
+  // Put on several pieces with ONE model refresh -- equip() in a loop recomposes the
+  // skin and every attachment per piece. keep = false takes everything else off first,
+  // unless none of the pieces can be put on: then the figure stays as it is. Each item
+  // names its own slot, as in equip(); a second one-hander goes to the off-hand, any
+  // other slot named twice keeps the last piece. A piece the game data has no look for
+  // is left out and named; a tint it lacks gives its plain look, and the notice says so.
+  // Ends the item view if one was open, and reports the outcome through notice().
+  void equipBatch(const std::vector<EquipRequest>& pieces, bool keep);
+
+  // Every worn slot, in the order of the equipment rows. Empty without a character.
+  std::vector<WornPiece> wornPieces() const;
 
   // Take ONE piece off. Public for the same reason equip() is: a headless run can
   // then prove the path without clicking the row's "x".
@@ -107,13 +139,19 @@ signals:
   // left visible. The panel cannot do it itself -- the camera belongs to the viewport.
   void itemFocusChanged(int slot);
 
+  // What equipBatch() or the id field did, or why they did nothing -- this used to reach
+  // the trace file only. The panel has no place to show it; the owner has the status bar.
+  // equip() itself stays silent: callers run it in loops, one notice per piece would
+  // leave the bar on whichever came last.
+  void notice(const QString& text, bool error);
+
 private:
   void rebuild();
   void clearRows();
   void buildEquipment();
   void buildTabard();
   void refreshEquipment();
-  void equipById(int itemId);
+  void equipById(int itemId, bool announce = false);
   void buildGeosets();
 
   WoWModel* model_ = nullptr;

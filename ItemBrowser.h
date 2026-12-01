@@ -52,7 +52,8 @@ public:
 
   // How the game database is asked. Set before initialise().
   void setRunner(catalog::Runner runner);
-  // file id -> icon. May return a null pixmap and deliver later; see iconReady().
+  // file id -> icon. May return a null pixmap and deliver later; see iconReady(). Without a
+  // provider the rows are drawn without an icon column.
   void setIconProvider(std::function<QPixmap(int)> provider);
 
   // Runs the first query. Call once the item database is up.
@@ -158,19 +159,25 @@ private:
   // The chips row: a list entry of its own, directly under the selected set.
   QListWidgetItem* chipRow_ = nullptr;
   QListWidgetItem* chipOwner_ = nullptr;
+  QWidget* chipHost_ = nullptr;       // the row's widget; owned by the list
+  int chipWidth_ = 0;                 // its width once laid out, 0 before
   QButtonGroup* chipGroup_ = nullptr;
   QVector<catalog::SetHit> chipSets_;
   int chipChoice_ = -1;
 
-  // A double click arrives as a click and then an activation; one of them is enough.
+  // Where a single click already activates (a platform setting), a click arrives as a click
+  // and then an activation of the same row; one of them is enough.
   QListWidgetItem* lastTriggered_ = nullptr;
   QElapsedTimer sinceTriggered_;
+  bool swallowRelease_ = false;       // the release that ends a double click's second press
 
   QString settingsPath_;
   QString searched_;                  // the text the list currently answers
   Mode mode_ = Sets;
   bool ready_ = false;
   bool typed_ = false;                // this refresh answers the search box, not a filter or a mode
+  bool autoItems_ = false;            // on Einzelteile only because the typed line named an item
+  bool sameLook_ = false;             // the list shows "Gleiches Aussehen", not the search's answer
   bool wardrobe_ = false;             // the cache has the TransmogSet tables
 };
 

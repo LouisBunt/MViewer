@@ -173,6 +173,16 @@ namespace
     }
   }
 
+  // What JavaScript's trim() takes off the ends of a string, beyond the control characters
+  // cleanName() replaces anyway. Formwerk compares names after trim(): a name that differs
+  // from another only by such a character, or consists of nothing else, would be unique or
+  // non-empty here and not there -- and one such name costs the file all of its names.
+  bool isScriptSpace(uint32_t cp)
+  {
+    return cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 ||
+           cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFEFF;
+  }
+
   // A name every XML parser accepts and Formwerk keeps: see objectNames() in the header.
   std::string cleanName(const std::string& raw)
   {
@@ -185,7 +195,7 @@ namespace
         cp = '?';
       // Control characters are not allowed in XML 1.0 at all (or, for tab and line breaks,
       // turn into spaces inside an attribute anyway); U+FFFE/U+FFFF are not characters.
-      if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0))
+      if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || isScriptSpace(cp))
         cp = ' ';
       else if (cp == 0xFFFE || cp == 0xFFFF)
         cp = '?';

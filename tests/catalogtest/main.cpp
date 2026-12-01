@@ -14,11 +14,16 @@
 //   words in any order ("helm judgment"), the LIKE wildcards typed literally, a quote meant to
 //   break out of the statement, the class mask with its 0 = everyone, the game's own order,
 //   one primary piece per slot with its tint, and the fall-back to ItemSet.
+// The later ones come from a review of the first version: the backslash, a backtick standing
+// in for the apostrophe, a lone "ü" in a table too big to check row by row, a variant of a
+// variant, the 0 an unused ItemSet slot holds, and the ItemSparse of the older definitions.
 //
 //   catalogtest
 //
 // Exit code = number of failing checks, so a plain shell/CI check works.
+#include <algorithm>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 
 #include <QString>
@@ -106,8 +111,9 @@ private:
 
 // --- the fixture -------------------------------------------------------------------------------
 
-// Tables every game definition has.
-void createItemTables(Db& db, bool withIconColumn)
+// Tables every game definition has. oldSparse: ItemSparse as the 9.2 and 10.x definitions
+// declare it -- the names, and nothing about quality, level or expansion.
+void createItemTables(Db& db, bool withIconColumn, bool oldSparse = false)
 {
   db.exec(withIconColumn
     ? "CREATE TABLE ItemAppearance (ID int32 PRIMARY KEY NOT NULL, ItemDisplayInfoID int32,"
@@ -118,8 +124,12 @@ void createItemTables(Db& db, bool withIconColumn)
   db.exec("CREATE INDEX idx_ima_itemid ON ItemModifiedAppearance(ItemID)");
   db.exec("CREATE TABLE Item (ID int32 PRIMARY KEY NOT NULL, ClassID uint8, SubclassID uint8,"
           " InventoryType int8, SheathType uint8)");
-  db.exec("CREATE TABLE ItemSparse (ID int32 PRIMARY KEY NOT NULL, Display_Lang text,"
-          " ExpansionID int32, OverallQualityID int32, ItemLevel int32)");
+  db.exec(oldSparse
+    ? "CREATE TABLE ItemSparse (ID int32 PRIMARY KEY NOT NULL, AllowableRace uint64,"
+      " Description_lang text, Display3_Lang text, Display2_Lang text, Display1_Lang text,"
+      " Display_Lang text)"
+    : "CREATE TABLE ItemSparse (ID int32 PRIMARY KEY NOT NULL, Display_Lang text,"
+      " ExpansionID int32, OverallQualityID int32, ItemLevel int32)");
   db.exec("CREATE TABLE ItemSet (ID int32 PRIMARY KEY NOT NULL, Name_Lang text,"
           " ItemID1 uint32, ItemID2 uint32, ItemID3 uint32, ItemID4 uint32, ItemID5 uint32,"
           " ItemID6 uint32, ItemID7 uint32, ItemID8 uint32, ItemID9 uint32, ItemID10 uint32,"
@@ -164,6 +174,34 @@ void addItem(Db& db, int id, const char* name, int invType, int appearance, int 
   }
 }
 
+// The same for a cache of the older shape: no icon column, and a name is all ItemSparse has.
+void addOldItem(Db& db, int id, const char* name, int invType, int appearance)
+{
+  db.query(QStringLiteral("INSERT INTO Item VALUES (%1, 4, 4, %2, 0)").arg(id).arg(invType));
+  db.query(QStringLiteral("INSERT INTO ItemSparse (ID, Display_Lang) VALUES (%1, %2)")
+             .arg(id).arg(catalog::literal(U(name))));
+  db.query(QStringLiteral("INSERT OR IGNORE INTO ItemAppearance VALUES (%1, %2)")
+             .arg(appearance).arg(appearance + 1000));
+  db.query(QStringLiteral("INSERT INTO ItemModifiedAppearance VALUES (%1, %2, 0, %3, 0)")
+             .arg(id * 10).arg(id).arg(appearance));
+}
+
+// An ItemSet row the way the cache stores it: all seventeen item columns, the unused ones 0
+// (not NULL -- with NULL, "0 IN (ItemID1, ...)" is never true and a whole bug stays hidden).
+void addLegacySet(Db& db, int id, const char* name, std::initializer_list<int> items)
+{
+  QString sql = QStringLiteral("INSERT INTO ItemSet VALUES (%1, %2").arg(id)
+                  .arg(catalog::literal(U(name)));
+  int written = 0;
+  for (int item : items) {
+    sql += QStringLiteral(", %1").arg(item);
+    ++written;
+  }
+  for (; written < 17; ++written)
+    sql += QStringLiteral(", 0");
+  db.query(sql + QLatin1Char(')'));
+}
+
 // A further look of an item: the tint a variant of a set wears.
 void addLook(Db& db, int item, int order, int modifier, int appearance)
 {
@@ -190,7 +228,7 @@ void addSetItem(Db& db, int set, int modifiedAppearance, bool primary)
 
 enum {
   // classes, as ClassMask bits
-  kWarrior = 1, kPaladin = 2, kSeer = 16,          // class 5 carries a made-up name below
+  kWarrior = 1, kPaladin = 2, kHunter = 4, kSeer = 16,   // class 5 carries a made-up name below
   // set flags
   kHidden = 1, kPvp = 16
 };
@@ -247,6 +285,11 @@ void fill(Db& db)
   addItem(db, 900307, "Plain Helm", 1, 47, 1, 5);
   addItem(db, 900308, "Grand Helmet of Wrath", 1, 48, 4, 66);
   addItem(db, 900309, "Wrathful Test Girdle", 6, 49, 4, 66);
+  addItem(db, 900311, "Back\\slash Test Blade", 13, 51, 1, 5);   // one backslash in the name
+  addItem(db, 900312, "Lore`Test Bracers", 9, 52, 1, 5);         // a backtick for the apostrophe
+  addItem(db, 900313, "Mar\xC2\xB4Te\xE2\x80\x98st Sash", 6, 53, 1, 5);   // an acute and a left quote
+  addItem(db, 900315, "Spür[*?]sinn Band", 9, 54, 1, 5);         // GLOB's signs beside an umlaut
+  addItem(db, 900316, "Jäger's Testkappe", 1, 55, 1, 5);         // plain apostrophe, name not ASCII
   addItem(db, 900390, "Mock Signet", 11, 0);                    // a ring: nothing to show
   addItem(db, 900391, nullptr, 1, 50);                           // no name
   addItem(db, 900392, "Lookless Test Cloak", 16, 0);             // no appearance row
@@ -266,9 +309,11 @@ void fill(Db& db)
       addSetItem(db, set, 9001040, false);                       // the robe, an alternative chest
       addSetItem(db, set, 9001070, false);                       // feet: no row flagged primary
     }
-    addSetItem(db, set, 9001010 + v, true);
-    addSetItem(db, set, 9001020 + v, true);
+    // Chest, shoulder, head: the reverse of how a character is dressed. The table promises no
+    // order, so pieces() has to make one.
     addSetItem(db, set, 9001030 + v, true);
+    addSetItem(db, set, 9001020 + v, true);
+    addSetItem(db, set, 9001010 + v, true);
   }
   addSetItem(db, 104, 9001010, true);
 
@@ -309,10 +354,17 @@ void fill(Db& db)
   addSet(db, 162, "Bewrathed Mail", kSeer, 0, 0, 0, 0, 9, 100000, 1);
   addSetItem(db, 162, 9003090, true);
 
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1, ItemID2, ItemID3, ItemID4) VALUES"
-          " (50, 'Legacy Test Regalia', 900101, 900102, 0, 900103)");
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1) VALUES (51, 'Legacy Dal''Test Kit', 900304)");
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang) VALUES (52, 'Legacy Nothing')");
+  // A family three levels deep: 182 hangs off the variant 181, not off the base. The game
+  // has a few of these.
+  addSet(db, 180, "Tiered Proving Garb", kHunter, 0, 0, 1, 0, 1, 20000, 3);
+  addSet(db, 181, "Tiered Proving Garb", kHunter, 0, 0, 2, 180, 1, 20000, 1);
+  addSet(db, 182, "Tiered Proving Garb", kHunter, 0, 0, 3, 181, 1, 20000, 2);
+  for (int set = 180; set <= 182; ++set)
+    addSetItem(db, set, 9003090, true);
+
+  addLegacySet(db, 50, "Legacy Test Regalia", {900101, 900102, 0, 900103});
+  addLegacySet(db, 51, "Legacy Dal'Test Kit", {900304});
+  addLegacySet(db, 52, "Legacy Nothing", {});
 }
 
 // --- helpers over results ---------------------------------------------------------------------
@@ -349,6 +401,12 @@ QVector<int> itemIds(Db& db, const char* text, int* total = nullptr)
 
 template <typename T>
 bool has(const QVector<T>& v, const T& x) { return v.contains(x); }
+
+QVector<int> sorted(QVector<int> v)
+{
+  std::sort(v.begin(), v.end());
+  return v;
+}
 
 // --- literal(), parseInput() ---------------------------------------------------------------------
 void testLiteral()
@@ -418,7 +476,8 @@ void testSetList(Db& db)
   const QVector<int> all = setIds(db, "", &total);
   // Base sets only, without the hidden (140), the unnamed (141), the empty (142) and the one
   // whose rows point nowhere (143). Variants (101-104, 111) hang off their base.
-  CHECK(all == (QVector<int>() << 110 << 162 << 122 << 121 << 120 << 150 << 161 << 130 << 100 << 160));
+  CHECK(all == (QVector<int>() << 110 << 162 << 122 << 121 << 120 << 150 << 161 << 180 << 130
+                               << 100 << 160));
   CHECK(total == all.size());
 
   catalog::Query q;
@@ -441,14 +500,16 @@ void testSetList(Db& db)
     }
     if (h.id == 120)
       CHECK(h.variant.isEmpty() && h.variantCount == 1 && h.classMask == 0);
+    if (h.id == 180)
+      CHECK(h.variantCount == 3);          // its variant, and that variant's variant
   }
 
-  // The limit cuts the list, not the count. (11, not 10: the set whose rows point nowhere is
+  // The limit cuts the list, not the count. (12, not 11: the set whose rows point nowhere is
   // only found out when the page that would show it is filled in, and it is not on this one.)
   q.limit = 3;
   total = -1;
   CHECK(ids(catalog::findSets(db.runner(), q, &total)) == (QVector<int>() << 110 << 162 << 122));
-  CHECK(total == 11);
+  CHECK(total == 12);
 }
 
 void testSetText(Db& db)
@@ -553,6 +614,11 @@ void testSetIdsAndLinks(Db& db)
   CHECK(ids(sets) == (QVector<int>() << 100));                  // the second source is in Normal only
   CHECK(ids(catalog::setsContaining(db.runner(), 900106)) == QVector<int>());
   CHECK(ids(catalog::setsContaining(db.runner(), 900307)) == QVector<int>());   // hidden set only
+
+  // A set two levels below its base, reached by its id, still knows the size of its family.
+  q.text = QStringLiteral("transmog-set=182");
+  const QVector<catalog::SetHit> deep = catalog::findSets(db.runner(), q, nullptr);
+  CHECK(deep.size() == 1 && deep.first().id == 182 && deep.first().variantCount == 3);
 }
 
 void testVariants(Db& db)
@@ -572,11 +638,21 @@ void testVariants(Db& db)
   CHECK(ids(catalog::variants(db.runner(), 103)) == (QVector<int>() << 101 << 100 << 102 << 103));
   CHECK(ids(catalog::variants(db.runner(), 120)) == (QVector<int>() << 120));
   CHECK(catalog::variants(db.runner(), 424242).isEmpty());
+
+  // A variant of a variant is part of the family all the same, whichever member is asked:
+  // listed only under its direct parent it could not be reached from the list at all.
+  const QVector<int> tiers = QVector<int>() << 181 << 182 << 180;   // UiOrder 1, 2, 3
+  CHECK(ids(catalog::variants(db.runner(), 180)) == tiers);
+  CHECK(ids(catalog::variants(db.runner(), 181)) == tiers);
+  CHECK(ids(catalog::variants(db.runner(), 182)) == tiers);
+  for (const catalog::SetHit& h : catalog::variants(db.runner(), 182))
+    CHECK(h.variantCount == 3);
 }
 
 void testPieces(Db& db)
 {
-  // Normal: one piece per slot, the flagged one where a slot has two sources, head to foot.
+  // Normal: one piece per slot, the flagged one where a slot has two sources, head to foot --
+  // the table lists them chest, shoulder, head.
   QVector<catalog::Piece> p = catalog::pieces(db.runner(), 100, false);
   CHECK(p.size() == 4);
   if (p.size() == 4) {
@@ -620,7 +696,7 @@ void testItems(Db& db)
   int total = -1;
   const QVector<int> all = itemIds(db, "", &total);
   // By name. Without the ring and without the unnamed item.
-  CHECK(all.size() == 19 && total == 19);
+  CHECK(all.size() == 24 && total == 24);
   CHECK(!has(all, 900390) && !has(all, 900391));
   CHECK(all.first() == 900305);                 // "50% Off Helm"
   // SQLite compares bytes: every Ü name sorts behind "Zauberhut", capitals before small letters.
@@ -642,6 +718,19 @@ void testItems(Db& db)
   CHECK(itemIds(db, "gladiators helm") == (QVector<int>() << 900201));
   CHECK(itemIds(db, "Dal'Test") == (QVector<int>() << 900304));
   CHECK(itemIds(db, "daltest") == (QVector<int>() << 900304));
+  // The characters typed -- or stored -- in the apostrophe's place go the same way, on both
+  // sides: the name with the backtick is found with it, without it and with an acute.
+  CHECK(itemIds(db, "lore`test") == (QVector<int>() << 900312));
+  CHECK(itemIds(db, "loretest") == (QVector<int>() << 900312));
+  CHECK(itemIds(db, "lore\xC2\xB4test") == (QVector<int>() << 900312));
+  CHECK(itemIds(db, "lore'test bracers") == (QVector<int>() << 900312));
+  CHECK(itemIds(db, "martest") == (QVector<int>() << 900313));
+  CHECK(itemIds(db, "mar'te\xE2\x80\x99st") == (QVector<int>() << 900313));
+  // SQL strips a plain-ASCII name the short way and any other name the long way; the plain
+  // apostrophe has to go on both.
+  CHECK(itemIds(db, "gers testkappe") == (QVector<int>() << 900316));
+  CHECK(itemIds(db, "jägers") == (QVector<int>() << 900316));
+  CHECK(itemIds(db, "JÄGER'S") == (QVector<int>() << 900316));
 
   // Umlauts, both cases, with the count taken after the exact check.
   total = -1;
@@ -653,12 +742,29 @@ void testItems(Db& db)
   CHECK(itemIds(db, "prüfung crown") == QVector<int>());
   CHECK(itemIds(db, "uberw") == QVector<int>());                 // u is not ü
   CHECK(itemIds(db, "zauber") == (QVector<int>() << 900303));
+  // A word with an umlaut also goes to SQL as a GLOB, and GLOB has signs of its own. Typed
+  // next to an umlaut they are characters: found where the name has them, nowhere else.
+  CHECK(itemIds(db, "ür[*?]s") == (QVector<int>() << 900315));
+  CHECK(itemIds(db, "SPÜR[*?]SINN") == (QVector<int>() << 900315));
+  CHECK(itemIds(db, "ü*") == QVector<int>());
+  CHECK(itemIds(db, "ü?") == QVector<int>());
+  CHECK(itemIds(db, "ü[") == QVector<int>());
+  CHECK(itemIds(db, "[ü]") == QVector<int>());
+  // A character SQL cannot spell out at all (outside the BMP) is "any one character" there:
+  // "Zauberhut" and both Ü names fit "?ber", and only the exact check throws them out.
+  CHECK(itemIds(db, "\xF0\x9F\x98\x80" "ber") == QVector<int>());
 
   // Wildcards and quotes are characters.
   CHECK(itemIds(db, "%") == (QVector<int>() << 900305));
   CHECK(itemIds(db, "_") == (QVector<int>() << 900306));
   CHECK(itemIds(db, "50% off") == (QVector<int>() << 900305));
   CHECK(itemIds(db, "%1") == QVector<int>());
+  // So is the escape character. Left unescaped, a lone backslash turns the pattern's closing
+  // "%" into a literal one, and a backslash before "_" means "a backslash, then anything".
+  CHECK(itemIds(db, "\\") == (QVector<int>() << 900311));
+  CHECK(itemIds(db, "back\\slash") == (QVector<int>() << 900311));
+  CHECK(itemIds(db, "\\_") == QVector<int>());
+  CHECK(itemIds(db, "\\%") == QVector<int>());
   const int before = db.count("Item");
   CHECK(itemIds(db, "'; DROP TABLE Item; --") == QVector<int>());
   CHECK(itemIds(db, "helm' OR '1'='1") == QVector<int>());
@@ -702,7 +808,7 @@ void testItemFilters(Db& db)
   q.limit = 2;
   total = -1;
   CHECK(catalog::findItems(db.runner(), q, &total).size() == 2);
-  CHECK(total == 19);
+  CHECK(total == 24);
 }
 
 void testLooks(Db& db)
@@ -743,7 +849,7 @@ void testLooks(Db& db)
       CHECK(h.sameLookCount == 3 && h.name == QStringLiteral("Mock Judgment Crown"));
   // The same through the C++-checked path.
   addItem(db, 900310, "Überwurf des Prüfers", 16, 42);
-  q.text = QStringLiteral("überwurf");
+  q.text = U("überwurf");
   total = -1;
   hits = catalog::findItems(db.runner(), q, &total);
   CHECK(ids(hits) == (QVector<int>() << 900302) && total == 1);   // the lower id, as in SQL
@@ -761,21 +867,54 @@ void testLooks(Db& db)
   CHECK(catalog::sameLook(db.runner(), 424242).isEmpty());
 }
 
+// --- a table too big to check row by row -----------------------------------------------------------
+void testManyRows()
+{
+  // The catalogue confirms an umlaut search in C++, on at most 20,000 candidate rows. Here
+  // are 25,000 names that fit the patterns such a search is turned into -- "_" for a lone
+  // "ü", "h_" for "hü", "_b" for "üb" -- and that all sort in front of the two real hits.
+  // SQL therefore has to narrow by the letter itself, or the hits are never looked at.
+  Db db;
+  createItemTables(db, true);
+  db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25000)"
+          " INSERT INTO Item SELECT 700000 + i, 4, 4, 10, 0 FROM n");
+  db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25000)"
+          " INSERT INTO ItemSparse SELECT 700000 + i, 'Hobelbank Nummer ' || i, 0, 2, 10 FROM n");
+  addItem(db, 900302, "Überwurf des Testers", 16, 42);
+  addItem(db, 900314, "Zauberhüte", 1, 43);
+  CHECK(db.count("ItemSparse") == 25002);
+
+  int total = -1;
+  CHECK(sorted(itemIds(db, "ü", &total)) == (QVector<int>() << 900302 << 900314));
+  CHECK(total == 2);
+  CHECK(sorted(itemIds(db, "Ü")) == (QVector<int>() << 900302 << 900314));
+  CHECK(itemIds(db, "hü") == (QVector<int>() << 900314));
+  CHECK(itemIds(db, "üb") == (QVector<int>() << 900302));
+  CHECK(itemIds(db, "ÜB") == (QVector<int>() << 900302));
+  CHECK(itemIds(db, "hobel ü") == QVector<int>());
+  // The plain words still see the whole table.
+  total = -1;
+  CHECK(itemIds(db, "hobelbank", &total).size() == 500 && total == 25000);
+  CHECK(db.errors == 0);
+  if (db.errors != 0)
+    std::printf("  %s\n", db.lastError.toUtf8().constData());
+}
+
 // --- without the wardrobe tables ---------------------------------------------------------------------
 void testFallback()
 {
-  // A cache built from the 9.2 or 10.x definitions: no wardrobe tables, no icon column.
+  // A cache built from the 9.2 or 10.x definitions: no wardrobe tables, no icon column, and an
+  // ItemSparse that holds the names and nothing else the item list would like to show.
   Db db;
-  createItemTables(db, false);
-  addItem(db, 900101, "Mock Judgment Crown", 1, 11, 4, 76, 0, 4, false);
-  addItem(db, 900102, "Mock Judgment Spaulders", 3, 12, 4, 60, 0, 4, false);
-  addItem(db, 900103, "Mock Judgment Breastplate", 5, 13, 4, 60, 0, 4, false);
-  addItem(db, 900304, "Dal'Test Blade", 13, 44, 4, 63, 0, 4, false);
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1, ItemID2, ItemID3, ItemID4) VALUES"
-          " (50, 'Legacy Test Regalia', 900101, 900102, 0, 900103)");
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1) VALUES (51, 'Legacy Dal''Test Kit', 900304)");
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang) VALUES (52, 'Legacy Nothing')");
-  db.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1) VALUES (53, 'ÜBER-Kit', 900304)");
+  createItemTables(db, false, true);
+  addOldItem(db, 900101, "Mock Judgment Crown", 1, 11);
+  addOldItem(db, 900102, "Mock Judgment Spaulders", 3, 12);
+  addOldItem(db, 900103, "Mock Judgment Breastplate", 5, 13);
+  addOldItem(db, 900304, "Dal'Test Blade", 13, 44);
+  addLegacySet(db, 50, "Legacy Test Regalia", {900101, 900102, 0, 900103});
+  addLegacySet(db, 51, "Legacy Dal'Test Kit", {900304});
+  addLegacySet(db, 52, "Legacy Nothing", {});
+  addLegacySet(db, 53, "ÜBER-Kit", {900304});
 
   CHECK(!catalog::hasTransmogTables(db.runner()));
 
@@ -797,6 +936,11 @@ void testFallback()
   CHECK(setIds(db, "900304") == (QVector<int>() << 51 << 53));
   CHECK(setIds(db, "wowhead.com/item=900102") == (QVector<int>() << 50));
   CHECK(setIds(db, "transmog-set=100") == QVector<int>());
+  // 0 is what an unused slot holds, not an item: every set has one, and none is "the set
+  // of item 0".
+  CHECK(setIds(db, "0") == QVector<int>());
+  CHECK(setIds(db, "item=0") == QVector<int>());
+  CHECK(catalog::setsContaining(db.runner(), 0).isEmpty());
   CHECK(setIds(db, "'; DROP TABLE ItemSet; --") == QVector<int>());
   CHECK(db.count("ItemSet") == 4);
 
@@ -810,11 +954,25 @@ void testFallback()
   }
   CHECK(ids(catalog::setsContaining(db.runner(), 900101)) == (QVector<int>() << 50));
 
-  // Items still list, just without pictures.
-  const QVector<catalog::ItemHit> items = catalog::findItems(db.runner(), q, &total);
+  // Items still list, just without pictures -- and without quality and level, which this
+  // ItemSparse does not have. Naming the missing columns would fail every item query.
+  QVector<catalog::ItemHit> items = catalog::findItems(db.runner(), q, &total);
   CHECK(items.size() == 4 && total == 4);
-  for (const catalog::ItemHit& h : items)
+  for (const catalog::ItemHit& h : items) {
     CHECK(h.iconFileId == 0 && h.sameLookCount == 1);
+    // -1, not 0: 0 is the quality "poor", and every name would be drawn in its grey.
+    CHECK(h.quality == -1 && h.itemLevel == 0 && h.invType != 0);
+  }
+  CHECK(itemIds(db, "judgment crown") == (QVector<int>() << 900101));
+  CHECK(itemIds(db, "900304") == (QVector<int>() << 900304));
+  // A filter on a column that is not there cannot narrow; it must not empty the list either.
+  catalog::Query narrow;
+  narrow.qualities << 4;
+  narrow.expansions << 0;
+  narrow.slotTypes << 1;
+  items = catalog::findItems(db.runner(), narrow, &total);
+  CHECK(ids(items) == (QVector<int>() << 900101) && total == 1);   // the slot filter still works
+  CHECK(ids(catalog::sameLook(db.runner(), 900102)) == (QVector<int>() << 900102));
 
   // The promise that keeps the engine's log clean: no statement failed on the way.
   CHECK(db.errors == 0);
@@ -825,7 +983,7 @@ void testFallback()
   Db hollow;
   createItemTables(hollow, true);
   createWardrobeTables(hollow);
-  hollow.exec("INSERT INTO ItemSet (ID, Name_Lang, ItemID1) VALUES (51, 'Legacy Kit', 900304)");
+  addLegacySet(hollow, 51, "Legacy Kit", {900304});
   CHECK(!catalog::hasTransmogTables(hollow.runner()));
   hits = catalog::findSets(hollow.runner(), q, nullptr);
   CHECK(hits.size() == 1 && hits.first().legacy);
@@ -862,6 +1020,7 @@ int main()
   if (db.errors != 0)
     std::printf("  %s\n", db.lastError.toUtf8().constData());
 
+  testManyRows();
   testFallback();
 
   if (failures == 0)

@@ -20,6 +20,12 @@
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QXmlStreamReader>
+#include <QXmlStreamWriter>
+
+#include <algorithm>
+#include <cstddef>
+#include <map>
 
 #include "logger/Logger.h"
 #include "CharDetails.h"
@@ -134,7 +140,7 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     bool ok = false;
     const int id = itemInput_->text().trimmed().toInt(&ok);
     if (ok && id > 0) {
-      equipById(id);
+      equipById(id, true);     // typed by hand: say what happened
       itemInput_->clear();
     }
   });
@@ -520,6 +526,14 @@ const struct { CharSlots slot; const char* label; } kSlots[] = {
   { CS_BRACERS,    "Armschienen" }
 };
 
+// Geometry of its own: an attachment, or a mesh merged into the character. A merged model
+// that failed to load still leaves its pointer behind in WoWItem, so the pointer alone
+// would promise a part that has no triangle in it.
+bool hasOwnGeometry(const WoWItem* item)
+{
+  return item && (!item->models().empty() || (item->mergedModel() && item->mergedModel()->ok));
+}
+
 }
 
 void CharacterPanel::buildTabard()
@@ -741,8 +755,7 @@ void CharacterPanel::refreshEquipment()
     if (focus) {
       // Only offered where there IS geometry to look at: texture-only armour would switch
       // the body off and leave an empty viewport.
-      const bool showable = worn && item &&
-                            (!item->models().empty() || item->mergedModel() != nullptr);
+      const bool showable = worn && hasOwnGeometry(item);
       const bool active = (focusSlot_ == (int)s.slot);
       focus->setEnabled(showable);
       focus->setVisible(true);
@@ -767,7 +780,82 @@ void CharacterPanel::refreshEquipment()
   }
 }
 
-void CharacterPanel::equipById(int itemId)
+namespace {
+// The modifiers (tints) an item has a look for. WoWItem forgets too little between items:
+// setId() only ever adds to its modifier -> appearance table, and for an item WITHOUT a
+// usable row it keeps even the display id. Either way the slot would answer with the look
+// of whatever sat in it before -- thousands of items have no modifier 0, some no row at
+// all, and a row can name appearance 0. So nothing is handed over that the item lacks.
+std::vector<int> looksOf(int itemId)
+{
+  std::vector<int> out;
+  auto r = GAMEDATABASE.sqlQuery(
+    QString("SELECT ItemAppearanceModifierID FROM ItemModifiedAppearance WHERE ItemID = %1 "
+            "AND ItemAppearanceID != 0").arg(itemId));
+  if (r.valid)
+    for (const auto& row : r.values)
+      if (!row.empty())
+        out.push_back(row[0].toInt());
+  return out;
+}
+
+QString pieceCount(int n)
+{
+  return n == 1 ? QString::fromUtf8("1 Teil") : QString::fromUtf8("%1 Teile").arg(n);
+}
+
+// The display id a piece shows right now. WoWItem has no accessor for it; save() writes
+// it, and that also covers an NPC's piece, which has a look but no item id.
+int displayIdOf(const WoWItem& item)
+{
+  QString xml;
+  {
+    QXmlStreamWriter w(&xml);
+    item.save(w);
+  }
+  QXmlStreamReader r(xml);
+  while (!r.atEnd())
+    if (r.readNext() == QXmlStreamReader::StartElement && r.name() == QLatin1String("displayId"))
+      return r.attributes().value(QLatin1String("value")).toInt();
+  return 0;
+}
+
+// Does this look change the SHAPE of the body in that slot, or is it paint? The engine
+// shows geoset 1 + GeosetGroupN of each group a slot owns (WoWItem::load()); 0 is the
+// variant the bare body has anyway, a negative value only hides something. Most plate
+// and mail chest, leg and belt pieces are 0 throughout: a texture on the skin.
+bool reshapesBody(CharSlots slot, const WoWItem& item)
+{
+  size_t groups = 0;   // how many of GeosetGroup1..5 the slot reads
+  switch (slot) {
+    case CS_TABARD:   return true;      // its group is off until a tabard is worn: always one
+    case CS_CHEST:
+    case CS_SHIRT:    groups = 5; break;
+    case CS_PANTS:    groups = 3; break;
+    case CS_HEAD:
+    case CS_GLOVES:
+    case CS_BOOTS:    groups = 2; break;
+    case CS_SHOULDER:
+    case CS_BELT:
+    case CS_CAPE:     groups = 1; break;
+    default:          return false;     // bracers, weapons: no geoset at all
+  }
+  auto r = GAMEDATABASE.sqlQuery(
+    QString("SELECT GeosetGroup1, GeosetGroup2, GeosetGroup3, GeosetGroup4, GeosetGroup5 "
+            "FROM ItemDisplayInfo WHERE ID = %1").arg(displayIdOf(item)));
+  if (!r.valid || r.values.empty() || r.values[0].size() < groups)
+    return false;
+  // Boots: the second group is the foot itself, and 0, 1 and 2 are all the plain foot.
+  if (slot == CS_BOOTS)
+    return r.values[0][0].toInt() > 0 || r.values[0][1].toInt() > 2;
+  for (size_t g = 0; g < groups; ++g)
+    if (r.values[0][g].toInt() > 0)
+      return true;
+  return false;
+}
+}
+
+void CharacterPanel::equipById(int itemId, bool announce)
 {
   if (!model_ || itemId <= 0)
     return;
@@ -777,8 +865,19 @@ void CharacterPanel::equipById(int itemId)
   const int slot = rec.slot();
   note(QString("equipById %1 -> type=%2 slot=%3").arg(itemId).arg(rec.type).arg(slot));
 
-  if (slot < 0 || slot >= NUM_CHAR_SLOTS) {
-    note(QString("equipById: item %1 resolved to slot %2 -- not equipped").arg(itemId).arg(slot));
+  // An unknown id comes back as the "None" record (id 0); a known one without a slot is a
+  // ring, a trinket, a necklace; one without a look would wear the previous piece's.
+  QString refusal;
+  if (rec.id != itemId)
+    refusal = QString::fromUtf8("Item %1 ist in den Spieldaten nicht zu finden.").arg(itemId);
+  else if (slot < 0 || slot >= NUM_CHAR_SLOTS)
+    refusal = QString::fromUtf8("%1 hat keinen Platz an der Figur — nicht angelegt.").arg(rec.name);
+  else if (looksOf(itemId).empty())
+    refusal = QString::fromUtf8("%1 hat kein Aussehen in den Spieldaten — nicht angelegt.").arg(rec.name);
+  if (!refusal.isEmpty()) {
+    note(QString("equipById: item %1 (slot %2) not equipped -- %3").arg(itemId).arg(slot).arg(refusal));
+    if (announce)
+      emit notice(refusal, true);
     return;
   }
 
@@ -792,7 +891,149 @@ void CharacterPanel::equipById(int itemId)
     model_->refresh();
     refreshEquipment();
     emit customizationChanged();
+    if (announce)
+      emit notice(QString::fromUtf8("Angelegt: %1").arg(rec.name), false);
   }
+}
+
+void CharacterPanel::equipBatch(const std::vector<EquipRequest>& pieces, bool keep)
+{
+  if (!model_) {
+    emit notice(QString::fromUtf8("Keine Figur geladen — es wurde nichts angelegt."), true);
+    return;
+  }
+
+  // Resolve everything BEFORE touching the model: a batch of which nothing can be put on
+  // must not strip the figure first.
+  struct Target { WoWItem* item; EquipRequest rq; bool tint; int plain; };
+  std::vector<Target> targets;             // one per slot, however often the batch names it
+  std::map<int, std::vector<int>> looks;   // per item id -- a batch may repeat one
+  QStringList missing;                     // the first few pieces left out, with the reason
+  int missingCount = 0;
+  const auto leaveOut = [&missing, &missingCount](const QString& what) {
+    if (++missingCount <= 5)               // the text is for a status bar
+      missing << what;
+  };
+  bool rightIsOneHander = false, leftTaken = false;
+  for (const EquipRequest& rq : pieces) {
+    if (rq.itemId <= 0)
+      continue;
+    ItemRecord rec = items.getById(rq.itemId);   // copied -- slot() is not const
+    if (rec.id != rq.itemId) {
+      leaveOut(QString::fromUtf8("Item %1 (unbekannt)").arg(rq.itemId));
+      continue;
+    }
+    int slot = rec.slot();
+    // Two one-handers both name the right hand: the second is the off-hand, while that is
+    // free. A staff, a bow or a gun never goes there, and nothing goes next to one -- it
+    // replaces, like every other slot named twice (the last one wins).
+    if (slot == CS_HAND_RIGHT && rec.type == IT_DAGGER && rightIsOneHander && !leftTaken)
+      slot = CS_HAND_LEFT;
+    WoWItem* item = (slot >= 0 && slot < NUM_CHAR_SLOTS) ? model_->getItem((CharSlots)slot)
+                                                         : nullptr;
+    if (!item) {
+      leaveOut(QString::fromUtf8("%1 (kein Platz an der Figur)").arg(rec.name));
+      continue;
+    }
+    auto look = looks.find(rq.itemId);
+    if (look == looks.end())
+      look = looks.emplace(rq.itemId, looksOf(rq.itemId)).first;
+    if (look->second.empty()) {
+      leaveOut(QString::fromUtf8("%1 (kein Aussehen in den Spieldaten)").arg(rec.name));
+      continue;
+    }
+    if (slot == CS_HAND_RIGHT)
+      rightIsOneHander = rec.type == IT_DAGGER || rec.type == IT_RIGHTHANDED;
+    leftTaken = leftTaken || slot == CS_HAND_LEFT;
+
+    // A tint the item lacks shows its plain look (modifier 0), or its first one if it has
+    // no plain look -- not whatever setId() happened to pick, nor the tint it wore before.
+    const std::vector<int>& has = look->second;
+    const bool hasPlain = std::find(has.begin(), has.end(), 0) != has.end();
+    const Target t = { item, rq, std::find(has.begin(), has.end(), rq.modifierId) != has.end(),
+                       hasPlain ? 0 : *std::min_element(has.begin(), has.end()) };
+    const auto same = std::find_if(targets.begin(), targets.end(),
+                                   [item](const Target& o) { return o.item == item; });
+    if (same != targets.end())
+      *same = t;
+    else
+      targets.push_back(t);
+  }
+  QString omitted = missing.join(", ");
+  const int unnamed = missingCount - missing.size();
+  if (unnamed > 0)
+    omitted += unnamed == 1 ? QString::fromUtf8(" … und 1 weiteres")
+                            : QString::fromUtf8(" … und %1 weitere").arg(unnamed);
+
+  const int applied = (int)targets.size();   // slots filled, not requests made
+  note(QString("equipBatch: %1 slots, %2 pieces left out, keep=%3")
+         .arg(applied).arg(missingCount).arg(keep ? 1 : 0));
+  if (targets.empty()) {
+    const QString why = omitted.isEmpty() ? QString() : QString::fromUtf8(": %1").arg(omitted);
+    emit notice(QString::fromUtf8("Keines der Teile lässt sich anlegen%1 — die Figur bleibt, "
+                                  "wie sie ist.").arg(why), true);
+    return;
+  }
+
+  // An outfit is something to look at as a whole, and the piece the item view was
+  // showing may be about to go -- see clearEquipment() and unequipSlot().
+  const bool hadFocus = focusSlot_ >= 0;
+  if (hadFocus) {
+    focusSlot_ = -1;
+    model_->setItemFocus(-1);
+  }
+  if (!keep)
+    for (int slot = 0; slot < NUM_CHAR_SLOTS; ++slot)
+      if (WoWItem* item = model_->getItem((CharSlots)slot))
+        item->setId(0);
+
+  // Id, then tint, then ONE refresh for all -- the order the armory import uses.
+  int plainTint = 0;
+  for (const Target& t : targets) {
+    t.item->setId(t.rq.itemId);
+    t.item->setModifierId(t.tint ? t.rq.modifierId : t.plain);
+    if (!t.tint && t.rq.modifierId != 0)
+      ++plainTint;
+  }
+  model_->refresh();
+  buildGeosets();      // refresh() may have rebuilt the geoset vector under the checkbox list
+  refreshEquipment();
+  emit customizationChanged();
+  if (hadFocus)
+    emit itemFocusChanged(-1);
+
+  QString text = missingCount == 0
+    ? QString::fromUtf8("%1 angelegt").arg(pieceCount(applied))
+    : QString::fromUtf8("%1 von %2 Teilen angelegt. Es fehlen: %3")
+        .arg(applied).arg(applied + missingCount).arg(omitted);
+  if (plainTint > 0)
+    text += QString::fromUtf8(" · %1 ohne die gewünschte Farbvariante").arg(pieceCount(plainTint));
+  emit notice(text, missingCount > 0 || plainTint > 0);
+}
+
+std::vector<WornPiece> CharacterPanel::wornPieces() const
+{
+  std::vector<WornPiece> out;
+  if (!model_)
+    return out;
+
+  for (const auto& s : kSlots) {
+    WoWItem* item = model_->getItem(s.slot);
+    // "Worn" as refreshEquipment() decides it: an id other than 0, and not the game's
+    // own "---- None ----" placeholder.
+    if (!item || item->id() == 0 || item->name().startsWith(QStringLiteral("----")))
+      continue;
+    // Per piece, not per slot: a breastplate that is only painted on must not be
+    // announced as part of the body's shape.
+    const int kind = hasOwnGeometry(item) ? 0 : reshapesBody(s.slot, *item) ? 1 : 2;
+    // An NPC's piece has no item id, and the engine names it "NPC Item" -- English, and
+    // the same for every slot. The list is German and has to tell the pieces apart.
+    const QString label = QString::fromUtf8(s.label);
+    const QString name = item->id() < 0 ? QString::fromUtf8("NPC-Teil (%1)").arg(label)
+                       : item->name().isEmpty() ? label : item->name();
+    out.push_back({ (int)s.slot, item->id() > 0 ? item->id() : 0, name, kind });
+  }
+  return out;
 }
 
 void CharacterPanel::setItemFocus(int slot)
@@ -834,8 +1075,7 @@ bool CharacterPanel::slotHasOwnModel(int slot) const
     return false;
   for (auto it = model_->begin(); it != model_->end(); ++it) {
     WoWItem* item = *it;
-    if (item && item->slot() == slot && item->id() != 0 &&
-        (!item->models().empty() || item->mergedModel() != nullptr))
+    if (item && item->slot() == slot && item->id() != 0 && hasOwnGeometry(item))
       return true;
   }
   return false;

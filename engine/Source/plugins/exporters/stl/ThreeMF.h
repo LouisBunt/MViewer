@@ -45,11 +45,13 @@
 namespace ThreeMF
 {
   // name: UTF-8, shown by the receiving program. mesh: in millimetres, Z up; not owned and
-  // only read during the call.
+  // only read during the call. Null until set, so that a part somebody forgot to give a mesh
+  // is refused by write() like any other part without triangles instead of being read from
+  // wherever the pointer happens to point.
   struct Part
   {
     std::string name;
-    const MeshOps::Mesh* mesh;
+    const MeshOps::Mesh* mesh = nullptr;
   };
 
   // Writes all parts into `out`, which must be a binary stream at its beginning. The same
@@ -64,9 +66,11 @@ namespace ThreeMF
   // err may be null.
   bool write(std::ostream& out, const std::vector<Part>& parts, std::string* err);
 
-  // The object names write() uses for these parts, in order: control characters and broken
-  // UTF-8 replaced, trimmed, cut to 150 characters (UTF-16 units, as Formwerk counts), an
-  // empty name called "Teil", and a name that is already taken (ignoring ASCII case) numbered
+  // The object names write() uses for these parts, in order: control characters and every
+  // kind of white space (no-break space, ideographic space, byte order mark ...) turned into
+  // a plain space, broken UTF-8 into '?', the ends trimmed, cut to 150 characters (UTF-16
+  // units, as Formwerk counts), an empty name called "Teil", and a name that is already taken
+  // (ignoring ASCII case) numbered
   // "Name (2)", "Name (3)". Formwerk keeps the names of a multi-part file only if every one
   // is non-empty and unique; whoever lists the parts elsewhere (the parts report) must use
   // these names, not the ones passed in.
