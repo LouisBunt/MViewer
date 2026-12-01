@@ -465,9 +465,8 @@ bool WDC3File::open()
   // they resolve too. Encrypted sections you have no key for come back all-zeroed (CASC zeroes
   // what it cannot decrypt) and are skipped; sections whose key is present decrypt to plain data
   // and read like section 0. Per-section copy tables / sparse offset maps are not merged here
-  // (uncommon for this extra content); string fields of these extra records read back empty:
-  // get() only knows section 0's string block and leaves the others alone -- harmless, since
-  // the resolved numeric ids (display -> model -> FileDataID) are what callers need.
+  // (uncommon for this extra content). Their texts are read from each section's own string
+  // block (ExtraSection).
   if ((m_header.flags & 0x01) == 0) // non-sparse tables only
   {
     field_storage_info idInfo = m_fieldStorageInfo.empty()
@@ -556,6 +555,25 @@ bool WDC3File::open()
       section.recordCount = m_recordOffsets.size() - firstNewRecord;
       section.data = buf;
       section.size = secSize;
+
+      // Its texts lie behind its records (recBytes <= secSize), as far as the buffer goes.
+      section.stringsBegin = recBytes;
+      section.stringsSize = sh.string_table_size;
+      if (section.stringsSize > secSize - recBytes)
+        section.stringsSize = secSize - recBytes;
+
+      // See ExtraSection::stringShift. The sections in front of this one, with their
+      // records and texts as the headers count them, whether they could be read or not.
+      std::uint64_t recordsUpToHere = sh.record_count;
+      std::uint64_t stringsBefore = 0;
+      for (uint before = 0; before < s; before++)
+      {
+        recordsUpToHere += m_sectionHeader[before].record_count;
+        stringsBefore += m_sectionHeader[before].string_table_size;
+      }
+      const std::uint64_t recordsAfter = m_header.record_count > recordsUpToHere ? m_header.record_count - recordsUpToHere : 0;
+      section.stringShift = recordsAfter * m_header.record_size + stringsBefore;
+
       m_extraSections.push_back(section);
     }
   }
@@ -822,11 +840,29 @@ std::vector<std::string> WDC3File::get(unsigned int recordIndex, const core::Tab
         {
           stringPtr = reinterpret_cast<char *>(recordOffset + m_fieldStorageInfo[field->pos].field_offset_bits / 8 + val - ((m_header.record_count - m_sectionHeader[0].record_count) * m_header.record_size));
         }
-        // else: a record of a further section. Its strings are in that section's own buffer,
-        // which is not read here, so the text is empty. Going on from recordOffset as above
-        // would give an address that has nothing to do with section 0's buffer, and whenever
-        // the two buffers happened to lie so that it fell inside, a piece of some other
-        // record's text came back -- a different one at every start (seen in Mount).
+        else if (const ExtraSection * section = extraSection(recordIndex))
+        {
+          // A record of a further section: its text is in that section's own buffer, in the
+          // string block behind the section's records, and nowhere else. (Section 0's
+          // limits used to be applied to such a record as well; whenever the two buffers
+          // happened to lie so that the address fell inside, a piece of some other record's
+          // text came back -- a different one at every start, seen in Mount.)
+          bufStart = reinterpret_cast<const char *>(section->data);
+          strStart = bufStart + section->stringsBegin;
+          bufEnd = strStart + section->stringsSize;
+
+          // Where the text begins in the buffer, counted in whole numbers first: the field
+          // can say anything, and only a place inside the string block is turned into an
+          // address.
+          const std::uint64_t fromBuffer = static_cast<std::uint64_t>(recordOffset - section->data)
+                                           + m_fieldStorageInfo[field->pos].field_offset_bits / 8 + val;
+          if (fromBuffer >= section->stringShift)
+          {
+            const std::uint64_t at = fromBuffer - section->stringShift;
+            if (at >= section->stringsBegin && at - section->stringsBegin < section->stringsSize)
+              stringPtr = const_cast<char *>(bufStart) + static_cast<size_t>(at);
+          }
+        }
 
         const char * sp = reinterpret_cast<const char *>(stringPtr);
         if (!sp || sp < strStart || sp >= bufEnd)
@@ -952,6 +988,16 @@ WDC3File::~WDC3File()
     delete [] buf;
 }
 
+const WDC3File::ExtraSection * WDC3File::extraSection(unsigned int recordIndex) const
+{
+  for (const ExtraSection & section : m_extraSections)
+  {
+    if (recordIndex >= section.firstRecord && recordIndex - section.firstRecord < section.recordCount)
+      return &section;
+  }
+  return nullptr;
+}
+
 size_t WDC3File::recordBytes(unsigned int recordIndex) const
 {
   if (recordIndex >= m_recordOffsets.size())
@@ -961,11 +1007,8 @@ size_t WDC3File::recordBytes(unsigned int recordIndex) const
   if (recordIndex < m_firstExtraRecord)
     return wdc::bytesFrom(m_sectionData, m_sectionDataSize, record);
 
-  for (const ExtraSection & section : m_extraSections)
-  {
-    if (recordIndex >= section.firstRecord && recordIndex - section.firstRecord < section.recordCount)
-      return wdc::bytesFrom(section.data, section.size, record);
-  }
+  if (const ExtraSection * section = extraSection(recordIndex))
+    return wdc::bytesFrom(section->data, section->size, record);
   return 0;
 }
 

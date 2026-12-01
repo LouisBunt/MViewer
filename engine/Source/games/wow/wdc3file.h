@@ -163,8 +163,18 @@ private:
     size_t recordCount;
     const unsigned char * data;   // its buffer, one of m_extraSectionData
     size_t size;                  // and how many bytes that has
+    size_t stringsBegin;          // where its texts begin in the buffer, behind the records
+    size_t stringsSize;           // and how many bytes of them there are
+    // A text field holds the distance from itself to its text, measured as if the records of
+    // all sections lay in one row and the texts of all sections behind them. In the buffer
+    // only this section's records lie in front of its texts, so what does not lie between
+    // is taken off: the records of the sections after this one and the texts of the
+    // sections before it.
+    std::uint64_t stringShift;
   };
   std::vector<ExtraSection> m_extraSections;
+  // The section a record from m_firstExtraRecord on belongs to. Null if it has none.
+  const ExtraSection * extraSection(unsigned int recordIndex) const;
 };
 
 #endif
