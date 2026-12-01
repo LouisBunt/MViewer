@@ -1832,6 +1832,15 @@ void MenuController::importNpcFromUrl()
                                     : tr("NPC geladen: %1").arg(name));
 }
 
+// The unavailable case is common enough to name: a Wowhead page can hand back a display id
+// from a newer (or PTR) build, which the local data has no model for.
+static QString npcUnavailableText()
+{
+  return MenuController::tr("Dieser NPC lässt sich nicht anzeigen. Sein Modell steckt nicht "
+                            "in den geladenen Spieldaten -- meist heißt das, der NPC stammt "
+                            "aus einem neueren Patch.");
+}
+
 bool MenuController::loadNpc(int creatureId, QString* error)
 {
   sqlResult r = GAMEDATABASE.sqlQuery(
@@ -1853,11 +1862,7 @@ bool MenuController::loadNpc(int creatureId, QString* error)
   const int modelFileId = r.values[0][0].toInt();
   const int extraId = r.values[0][4].toInt();
 
-  // The unavailable case is common enough to name: a Wowhead page can hand back a
-  // display id from a newer (or PTR) build, which the local data has no model for.
-  const QString unavailable =
-    tr("Dieser NPC lässt sich nicht anzeigen. Sein Modell steckt nicht in den geladenen "
-       "Spieldaten -- meist heißt das, der NPC stammt aus einem neueren Patch.");
+  const QString unavailable = npcUnavailableText();
 
   if (extraId == 0) {
     // A plain creature: its own M2, skinned by the display info's texture variations.
@@ -1886,56 +1891,182 @@ bool MenuController::loadNpc(int creatureId, QString* error)
     return true;
   }
 
-  // An "extended" NPC is a dressed-up character model: race customization plus item
-  // display ids per slot.
-  GameFile* f = GAMEDIRECTORY.getFile((uint)RaceInfos::getHDModelForFileID(modelFileId));
-  if (!f) {
-    *error = unavailable;
+  // An "extended" NPC is a dressed-up character model.
+  const QString err = showCharacterNpc(r.values[0][5].toInt(), creatureId);
+  if (!err.isEmpty()) {
+    *error = err;
     return false;
   }
+  return true;
+}
+
+QString MenuController::showCharacterNpc(int displayId, int creatureId)
+{
+  const QString unavailable = npcUnavailableText();
+
+  sqlResult disp = GAMEDATABASE.sqlQuery(
+    QString("SELECT CreatureDisplayInfo.ExtendedDisplayInfoID, CreatureModelData.FileDataID "
+            "FROM CreatureDisplayInfo "
+            "LEFT JOIN CreatureModelData ON CreatureModelData.ID = CreatureDisplayInfo.ModelID "
+            "WHERE CreatureDisplayInfo.ID = %1").arg(displayId));
+  if (!disp.valid || disp.empty())
+    return unavailable;
+  const int extraId = disp.values[0][0].toInt();
+  const int creatureModelFile = disp.values[0][1].toInt();
+  if (extraId == 0)
+    return tr("Dieser NPC hat ein eigenes Kreaturenmodell, kein Charaktermodell.");
+
+  // CreatureDisplayInfoExtra says who wears the outfit. Since 9.0 that is all it says
+  // besides the baked texture: the customization choices are in CreatureDisplayInfoOption.
+  int race = -1;
+  int sex = -1;
+  int classId = 0;
+  int bakeMaterial = 0;
+  sqlResult extra = GAMEDATABASE.sqlQuery(
+    QString("SELECT DisplayRaceID, DisplaySexID, DisplayClassID, HDBakeMaterialResourcesID, "
+            "BakeMaterialResourcesID FROM CreatureDisplayInfoExtra WHERE ID = %1").arg(extraId));
+  if (extra.valid && !extra.empty()) {
+    race = extra.values[0][0].toInt();
+    sex = extra.values[0][1].toInt();
+    classId = extra.values[0][2].toInt();
+    // Older rows carry two bakes, one for the low-poly model of their time and one for the
+    // HD model; only the HD model exists now. Newer rows fill BakeMaterialResourcesID only,
+    // and that is then the bake for the HD model.
+    bakeMaterial = extra.values[0][3].toInt();
+    if (bakeMaterial <= 0)
+      bakeMaterial = extra.values[0][4].toInt();
+  }
+
+  // The race model, not the display's own model file: that one can be the race model of a
+  // race that shares its M2 (or the old low-poly one), and the race decides the texture
+  // layout and which customization options exist.
+  int modelFile = (race > 0 && sex >= 0) ? RaceInfos::getFileIDForRaceSex(race, sex) : -1;
+  if (modelFile <= 0 && creatureModelFile > 0)
+    modelFile = RaceInfos::getHDModelForFileID(creatureModelFile);
+  GameFile* f = (modelFile > 0) ? GAMEDIRECTORY.getFile((uint)modelFile) : nullptr;
+  if (!f)
+    return unavailable;
   emit loadFileRequested(f);
 
   WoWModel* m = characterModel();
-  if (!m) {
-    *error = tr("Das Modell dieses NPCs ist kein Charaktermodell -- Anpassung und "
-                "Ausrüstung lassen sich nicht anwenden.");
-    return false;
+  if (!m)
+    return tr("Das Modell dieses NPCs ist kein Charaktermodell -- Anpassung und "
+              "Ausrüstung lassen sich nicht anwenden.");
+
+  // Races sharing one M2 resolve to the first of them on load; the same correction as the
+  // armory import, or the choices of a Mag'har or a Gilnean find no option to belong to.
+  RaceInfos wanted;
+  if (race > 0 && RaceInfos::getRaceInfosForRaceSex(race, sex, wanted) &&
+      m->infos.raceID != race) {
+    m->infos = wanted;
+    m->cd.rebuildCustomizationMap(m);
+    m->cd.reset(m);
+    m->cd.showFeet = wanted.barefeet;
   }
 
-  sqlResult extra = GAMEDATABASE.sqlQuery(
-    QString("SELECT Skin, Face, HairStyle, HairColor, FacialHair "
-            "FROM CreatureDisplayInfoExtra WHERE ID = %1").arg(extraId));
-  if (extra.valid && !extra.empty()) {
-    m->cd.set(CharDetails::SKIN_COLOR, extra.values[0][0].toInt());
-    m->cd.set(CharDetails::FACE, extra.values[0][1].toInt());
-    m->cd.set(CharDetails::FACIAL_CUSTOMIZATION_STYLE, extra.values[0][2].toInt());
-    m->cd.set(CharDetails::FACIAL_CUSTOMIZATION_COLOR, extra.values[0][3].toInt());
-    m->cd.set(CharDetails::ADDITIONAL_FACIAL_CUSTOMIZATION, extra.values[0][4].toInt());
-  }
+  // Demon hunter horns, blindfolds and tattoos are choices only a demon hunter is offered.
+  if (classId == CLASS_DEMONHUNTER &&
+      (m->infos.raceID == RACE_NIGHTELF || m->infos.raceID == RACE_BLOODELF))
+    m->cd.setDemonHunterMode(true);
 
+  sqlResult opts = GAMEDATABASE.sqlQuery(
+    QString("SELECT ChrCustomizationOptionID, ChrCustomizationChoiceID "
+            "FROM CreatureDisplayInfoOption WHERE CreatureDisplayInfoExtraID = %1 "
+            "ORDER BY ID").arg(extraId));
+  std::vector<std::pair<unsigned int, unsigned int>> choices;
+  const size_t listed = opts.valid ? opts.values.size() : 0;
+  if (opts.valid)
+    for (const auto& row : opts.values)
+      if (m->cd.hasOption(row[0].toUInt()))
+        choices.emplace_back(row[0].toUInt(), row[1].toUInt());
+  // Twice, as in applyCharInfos(): colour options are linked to their parent and only
+  // resolve once the partner holds its final value.
+  for (int pass = 0; pass < 2; ++pass)
+    for (const auto& c : choices)
+      m->cd.set(c.first, c.second);
+
+  // NpcModelItemSlotDisplayInfo.ItemSlot is its own numbering, not CharSlots.
+  static const std::map<int, CharSlots> kSlotMap = {
+    { 0, CS_HEAD }, { 1, CS_SHOULDER }, { 2, CS_SHIRT }, { 3, CS_CHEST },
+    { 4, CS_BELT }, { 5, CS_PANTS },    { 6, CS_BOOTS }, { 7, CS_BRACERS },
+    { 8, CS_GLOVES }, { 9, CS_TABARD }, { 10, CS_CAPE }
+  };
+  int worn = 0;
   sqlResult gear = GAMEDATABASE.sqlQuery(
     QString("SELECT ItemDisplayInfoID, ItemSlot FROM NpcModelItemSlotDisplayInfo "
             "WHERE NpcModelID = %1").arg(extraId));
-  if (gear.valid && !gear.empty()) {
-    // NpcModelItemSlotDisplayInfo.ItemSlot is its own numbering, not CharSlots.
-    static const std::map<int, CharSlots> kSlotMap = {
-      { 0, CS_HEAD }, { 1, CS_SHOULDER }, { 2, CS_SHIRT }, { 3, CS_CHEST },
-      { 4, CS_BELT }, { 5, CS_PANTS },    { 6, CS_BOOTS }, { 7, CS_BRACERS },
-      { 8, CS_GLOVES }, { 9, CS_TABARD }, { 10, CS_CAPE }
-    };
-    for (size_t i = 0; i < gear.values.size(); ++i) {
-      const auto slot = kSlotMap.find(gear.values[i][1].toInt());
-      if (slot == kSlotMap.end())
+  if (gear.valid) {
+    for (const auto& row : gear.values) {
+      const auto slot = kSlotMap.find(row[1].toInt());
+      const int itemDisplay = row[0].toInt();
+      if (slot == kSlotMap.end() || itemDisplay <= 0)
         continue;
-      if (WoWItem* item = m->getItem(slot->second))
-        item->setDisplayId(gear.values[i][0].toInt());
+      if (WoWItem* item = m->getItem(slot->second)) {
+        item->setDisplayId(itemDisplay);
+        ++worn;
+      }
+    }
+  }
+
+  // The weapons are items of the creature, not of its display.
+  if (creatureId > 0) {
+    sqlResult hands = GAMEDATABASE.sqlQuery(
+      QString("SELECT AlwaysItem1, AlwaysItem2 FROM Creature WHERE ID = %1").arg(creatureId));
+    if (hands.valid && !hands.empty()) {
+      const CharSlots handSlots[2] = { CS_HAND_RIGHT, CS_HAND_LEFT };
+      for (int i = 0; i < 2; ++i) {
+        const int itemId = hands.values[0][i].toInt();
+        if (itemId <= 0)
+          continue;
+        if (WoWItem* item = m->getItem(handSlots[i])) {
+          item->setId(itemId);
+          ++worn;
+        }
+      }
+    }
+  }
+
+  // Last: choosing an option or an item drops the bake again (CharDetails::setNpcBake).
+  if (bakeMaterial > 0) {
+    sqlResult tex = GAMEDATABASE.sqlQuery(
+      QString("SELECT FileDataID FROM TextureFileData WHERE MaterialResourcesID = %1")
+        .arg(bakeMaterial));
+    if (tex.valid && !tex.empty()) {
+      const int bakeFile = tex.values[0][0].toInt();
+      if (bakeFile > 0 && GAMEDIRECTORY.getFile((uint)bakeFile))
+        m->cd.setNpcBake((uint)bakeFile);
     }
   }
 
   m->cd.isNPC = true;
   m->refresh();
   win_->characterPanel()->refresh();
-  return true;
+  modelChanged();
+  int notTaken = 0;
+  for (const auto& c : choices)
+    if (m->cd.get(c.first) != c.second)
+      ++notTaken;
+  trace(QString("character npc: display %1 extra %2 race %3 sex %4 class %5 -> %6 of %7 "
+                "choices (%8 not taken), %9 items, bake %10")
+          .arg(displayId).arg(extraId).arg(race).arg(sex).arg(classId)
+          .arg(choices.size()).arg(listed).arg(notTaken).arg(worn).arg(m->cd.npcBake()));
+
+  // Last, because a match replaces the model and deletes `m`: an orc NPC standing upright
+  // needs the variant MODEL (see applyCharInfos()). The swap carries choices and equipment
+  // across through a character file, which knows nothing of the bake.
+  const uint bakeFile = m->cd.npcBake();
+  std::vector<uint> choiceIds;
+  choiceIds.reserve(choices.size());
+  for (const auto& c : choices)
+    choiceIds.push_back(c.second);
+  win_->characterPanel()->applyPostureFor(choiceIds);
+  WoWModel* now = characterModel();
+  if (now && now != m && bakeFile != 0) {
+    now->cd.setNpcBake(bakeFile);
+    now->cd.isNPC = true;
+    now->refresh();
+  }
+  return QString();
 }
 
 // --- Export / Hilfe ----------------------------------------------------------

@@ -107,6 +107,13 @@ public:
   // loadCharacterFile, loadLook and the --look flag.
   QString loadCharacterFrom(const QString& path);
 
+  // Shows an NPC whose display is a character model (CreatureDisplayInfo with an
+  // ExtendedDisplayInfoID): the race model with the NPC's customization choices, its
+  // equipment, the weapons the creature always holds (creatureId 0: none) and the game's
+  // baked body texture. The one implementation behind the NPC browser, --npc and the
+  // Wowhead NPC import. Empty return means it worked, otherwise the reason.
+  QString showCharacterNpc(int displayId, int creatureId);
+
   // The .chr file dialogs. Public because the character tab offers the same two
   // buttons; both entry points run the identical code rather than a second copy.
   void loadCharacter() { loadCharacterFile(false); }
@@ -209,8 +216,7 @@ public slots:
 private:
 
   // Load the creature behind a Creature.ID, including its extended display info
-  // (NPCs that are really dressed-up character models). Ported from
-  // ModelViewer::LoadNPC.
+  // (NPCs that are really dressed-up character models, see showCharacterNpc()).
   bool loadNpc(int creatureId, QString* error);
 
   WoWModel* characterModel() const;

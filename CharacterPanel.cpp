@@ -800,6 +800,14 @@ void CharacterPanel::refreshEquipment()
       continue;
     }
 
+    // An NPC's equipment is a display without an item behind it (WoWItem::setDisplayId):
+    // no name, no item id -- the display id is all there is to show.
+    if (item->id() == -1 && item->displayId() > 0) {
+      lbl->setFullText(QString::fromUtf8("NPC-Teil %1").arg(item->displayId()));
+      lbl->setTooltipSuffix(QString::fromUtf8("Darstellung %1").arg(item->displayId()));
+      continue;
+    }
+
     lbl->setFullText(rawName.isEmpty() ? QString::number(item->id()) : rawName);
     // The quality colour is the game's own semantics, not the theme's -- purple means epic
     // whatever the interface looks like around it.

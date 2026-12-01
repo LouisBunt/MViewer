@@ -170,6 +170,7 @@ void CharDetails::reset(WoWModel * model)
   showFeet = false;
 
   isNPC = false;
+  npcBake_ = 0;
 
   isDemonHunter_ = false;
 
@@ -702,6 +703,7 @@ void CharDetails::set(uint chrCustomizationOptionID, uint chrCustomizationChoice
 
   currentCustomization_[chrCustomizationOptionID] = chrCustomizationChoiceID;
   customizationElementsPerOption_.erase(chrCustomizationOptionID);
+  npcBake_ = 0; // the baked texture shows the NPC's own choices, not this one
 
   const auto parentOptions = getParentOptions(chrCustomizationOptionID);
   const auto childOptions = getChildOptions(chrCustomizationOptionID);

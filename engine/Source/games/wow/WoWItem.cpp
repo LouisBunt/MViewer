@@ -59,6 +59,9 @@ void WoWItem::setId(int id)
 {
   if (id != id_)
   {
+    // An NPC's baked body texture carries its armour; with other equipment it is wrong.
+    if (charModel_)
+      charModel_->cd.setNpcBake(0);
     id_ = id;
     // The tints belong to the item: kept across items, setModifierId() could find a modifier
     // of the slot's previous item and show its look (an import that names a tint the new item
@@ -134,6 +137,8 @@ void WoWItem::setDisplayId(int id)
 {
   if (displayId_ != id)
   {
+    if (charModel_)
+      charModel_->cd.setNpcBake(0); // see setId()
     id_ = -1;
     displayId_ = id; // to update from database;
     setName("NPC Item");

@@ -1674,8 +1674,8 @@ int main(int argc, char** argv)
   // hands ParticleColorID to the skin slot. No refresh afterwards -- geoset visibility and
   // replaceTextures are read per frame.
   //
-  // What this cannot do: displays with ExtendedDisplayInfoID (armoured humanoids) need the
-  // whole character pipeline. Their skin and geosets still apply; armour and face do not.
+  // Only for creature models: displays with ExtendedDisplayInfoID (humanoids in an outfit)
+  // need the whole character pipeline, MenuController::showCharacterNpc().
   auto applyCreatureDisplay = [](WoWModel* m, int displayId) {
     if (!m || displayId <= 0)
       return;
@@ -1714,30 +1714,51 @@ int main(int argc, char** argv)
   // An activated NPC loads its model file like a tree click would, then dresses it in the
   // display the database names. The preview is captured the first time an NPC is shown --
   // the list grows its pictures through use, the same trade the look library makes.
-  auto showNpc = [win, host, applyCreatureDisplay](
-                   int /*creatureId*/, int displayId, int fileDataId, const QString& name) {
-    GameFile* f = GAMEDIRECTORY.getFile((uint)fileDataId);
-    if (!f) {
-      // Silence here meant a double-click that visibly did nothing. The list is built from
-      // the database, the files come from the installation, and the two can disagree.
-      win->setPathLabel(QObject::tr("%1: das Modell steckt nicht in den geladenen "
-                                    "Spieldaten.").arg(name));
-      trace(QString("npc: model file %1 not in the game data").arg(fileDataId));
-      return;
+  //
+  // A display with an ExtendedDisplayInfoID is not a creature model at all but a character
+  // model in an outfit: its model file is the bare race model, and loading it the creature
+  // way showed the NPC in underwear. Those go through the menu controller's character path,
+  // the same one the Wowhead NPC import takes.
+  auto showNpc = [win, host, menus, applyCreatureDisplay](
+                   int creatureId, int displayId, int fileDataId, const QString& name) {
+    auto ext = GAMEDATABASE.sqlQuery(QString(
+      "SELECT ExtendedDisplayInfoID FROM CreatureDisplayInfo WHERE ID = %1").arg(displayId));
+    const int extraId = (ext.valid && !ext.values.empty()) ? ext.values[0][0].toInt() : 0;
+    if (extraId != 0) {
+      const QString err = menus->showCharacterNpc(displayId, creatureId);
+      if (!err.isEmpty()) {
+        win->setPathLabel(QObject::tr("%1: %2").arg(name, err));
+        trace(QString("npc: character display %1 FAILED: %2").arg(displayId).arg(err));
+        return;
+      }
+      win->setPathLabel(name);
+      trace(QString("npc shown: %1 (display %2, character model, extra %3)")
+              .arg(name).arg(displayId).arg(extraId));
+    } else {
+      GameFile* f = GAMEDIRECTORY.getFile((uint)fileDataId);
+      if (!f) {
+        // Silence here meant a double-click that visibly did nothing. The list is built
+        // from the database, the files come from the installation, and the two can disagree.
+        win->setPathLabel(QObject::tr("%1: das Modell steckt nicht in den geladenen "
+                                      "Spieldaten.").arg(name));
+        trace(QString("npc: model file %1 not in the game data").arg(fileDataId));
+        return;
+      }
+      // Through the signal, not through showModel() directly: fileActivated is what tells
+      // the menu controller a model arrived (modelChanged -> setModelActionsEnabled), and
+      // that is what takes the "Kein Modell geladen" hint off the viewport and un-greys
+      // Export. Calling the lambda skipped that half, so an NPC rendered underneath the hint
+      // that said nothing was loaded. Qt runs the two receivers in connection order --
+      // showModel first, the menu second -- so the model is in place before the menu
+      // re-reads the state.
+      emit win->fileActivated(f);
+      WoWModel* m = host->model();
+      if (!m)
+        return;
+      applyCreatureDisplay(m, displayId);
+      win->setPathLabel(name);
+      trace(QString("npc shown: %1 (display %2, file %3)").arg(name).arg(displayId).arg(fileDataId));
     }
-    // Through the signal, not through showModel() directly: fileActivated is what tells the
-    // menu controller a model arrived (modelChanged -> setModelActionsEnabled), and that is
-    // what takes the "Kein Modell geladen" hint off the viewport and un-greys Export. Calling
-    // the lambda skipped that half, so an NPC rendered underneath the hint that said nothing
-    // was loaded. Qt runs the two receivers in connection order -- showModel first, the menu
-    // second -- so the model is in place before the menu re-reads the state.
-    emit win->fileActivated(f);
-    WoWModel* m = host->model();
-    if (!m)
-      return;
-    applyCreatureDisplay(m, displayId);
-    win->setPathLabel(name);
-    trace(QString("npc shown: %1 (display %2, file %3)").arg(name).arg(displayId).arg(fileDataId));
 
     const QString thumb = NpcBrowser::thumbPath(displayId);
     if (!QFile::exists(thumb)) {
@@ -1805,7 +1826,8 @@ int main(int argc, char** argv)
   }
 
   // --npc <creatureId|Name> shows a named NPC headlessly -- the only way to prove the
-  // display pipeline (skin + geosets) without clicking through the browser.
+  // display pipeline (skin + geosets, or race model + outfit) without clicking through
+  // the browser. It calls showNpc, the browser's own receiver, so both take the same path.
   //
   // The name form exists because creature ids are not portable: the client ships a subset
   // of the creature table, so an id read off a database site is as likely to be absent as

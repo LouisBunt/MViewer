@@ -2980,6 +2980,15 @@ bool WoWModel::isWearingARobe()
   if (chest == nullptr)
     return false;
 
+  // An NPC's chest piece has only a display, no item and so no inventory type. A robe is
+  // the chest display that brings the long skirt (its third geoset group, CG_TROUSERS).
+  if (chest->id() == -1 && chest->displayId() > 0)
+  {
+    const auto r = GAMEDATABASE.sqlQuery(
+      QString("SELECT GeoSetGroup3 FROM ItemDisplayInfo WHERE ID = %1").arg(chest->displayId()));
+    return r.valid && !r.values.empty() && r.values[0][0].toInt() > 0;
+  }
+
   const auto &item = items.getById(chest->id());
 
   return item.type == IT_ROBE;
@@ -3791,11 +3800,18 @@ void WoWModel::refresh()
   // them via the single-slot updateTextureList below would let the last one (the glow) overwrite
   // the others (the iris), so skip type 19 here and build the layered eye texture after the loop.
   const int TEXTURE_TYPE_EYES = 19;
+  // An NPC's baked body texture replaces the whole skin composite (skin, face, underwear,
+  // its armour). The customization's own body layers would only paint the default look
+  // back over it; the equipment below is still layered on top, as the game does.
+  GameFile * npcBake = cd.npcBake() ? GAMEDIRECTORY.getFile(cd.npcBake()) : nullptr;
+  if (npcBake)
+    tex.addLayer(npcBake, LAYOUT_BASE_REGION, 0);
   for (auto t : cd.textures)
   {
     if (t.type == 1)
     {
-      tex.addLayer(GAMEDIRECTORY.getFile(t.fileId), t.region, t.layer, t.blendMode);
+      if (!npcBake)
+        tex.addLayer(GAMEDIRECTORY.getFile(t.fileId), t.region, t.layer, t.blendMode);
     }
     else if ((int)t.type != TEXTURE_TYPE_EYES)
     {
@@ -3954,6 +3970,11 @@ void WoWModel::refresh()
   // ears re-shown by the "*01"/built-in-ears rules -- ear variant 1 is geoset id 701,
   // which the "*01" default rule turns back on regardless of the helmet).
   const auto headItemId = getItemId(CS_HEAD);
+  // An NPC's helmet has no item id, only its display (WoWItem::setDisplayId).
+  int headDisplayId = 0;
+  if (WoWItem * headItem = getItem(CS_HEAD))
+    if (headItemId == -1 && headItem->displayId() > 0)
+      headDisplayId = headItem->displayId();
   // The helm's geosets should only be hidden while the helm is actually on screen. If the helm
   // has its own attached model(s) and the user has hidden them (Model Control > Render off),
   // the covered hair/ears/horns must come back. Helms with no separate model (merged/geoset-only)
@@ -3969,14 +3990,17 @@ void WoWModel::refresh()
         if (hm.second && hm.second->showModel) { helmDrawn = true; break; }
     }
   }
-  if (headItemId != -1 && cd.autoHideGeosetsForHeadItems && helmDrawn)
+  if ((headItemId != -1 || headDisplayId > 0) && cd.autoHideGeosetsForHeadItems && helmDrawn)
   {
+    const QString displayOfHelm = (headDisplayId > 0)
+      ? QString::number(headDisplayId)
+      : QString("(SELECT ItemDisplayInfoID FROM ItemAppearance WHERE ID = (SELECT ItemAppearanceID FROM "
+                "ItemModifiedAppearance WHERE ItemID = %1))").arg(headItemId);
     const auto query = QString("SELECT HideGeosetGroup FROM HelmetGeosetData WHERE HelmetGeosetData.RaceID = %1 "
-      "AND HelmetGeosetData.HelmetGeosetVisDataID = (SELECT %2 FROM ItemDisplayInfo WHERE ItemDisplayInfo.ID = "
-      "(SELECT ItemDisplayInfoID FROM ItemAppearance WHERE ID = (SELECT ItemAppearanceID FROM ItemModifiedAppearance WHERE ItemID = %3)))")
+      "AND HelmetGeosetData.HelmetGeosetVisDataID = (SELECT %2 FROM ItemDisplayInfo WHERE ItemDisplayInfo.ID = %3)")
       .arg(infos.raceID)
       .arg((infos.sexID == 0) ? "HelmetGeosetVis1" : "HelmetGeosetVis2")
-      .arg(headItemId);
+      .arg(displayOfHelm);
 
     auto helmetInfos = GAMEDATABASE.sqlQuery(query);
 

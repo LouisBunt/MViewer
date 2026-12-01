@@ -212,6 +212,9 @@
 	<field type="text" name="Name_Lang" pos="0"/>
     <field type="uint8" name="CreatureType" pos="5" />
     <field type="int32" name="DisplayID" arraySize="4" pos="8" />
+    <!-- Item ids an NPC always holds: 1 main hand, 2 off hand, 3 ranged. Position 9 is
+         DisplayProbability[4]. -->
+    <field type="int32" name="AlwaysItem" arraySize="3" pos="10" />
   </table>
   <table name="CreatureType">
     <field type="int32" name="ID" primary="yes" />
@@ -225,16 +228,25 @@
 	<field type="uint16" name="ParticleColorID" pos="9" />
     <field type="int32" name="TextureVariationFileDataID" arraySize="4" pos="27" />
   </table>
-  <!--
+  <!-- A creature display with ExtendedDisplayInfoID is a dressed character model. Since 9.0
+       the row only names race, sex and class and the baked body texture; the customisation
+       choices moved to CreatureDisplayInfoOption, the equipment is in
+       NpcModelItemSlotDisplayInfo. Layout 4D9FE25C (11.1 to 12.1). -->
   <table name="CreatureDisplayInfoExtra">
-    <field type="uint" name="ID" primary="yes" />
-    <field type="byte" name="Skin" pos="3" />
-    <field type="byte" name="Face" pos="4" />
-    <field type="byte" name="HairStyle" pos="5" />
-    <field type="byte" name="HairColor" pos="6" />
-    <field type="byte" name="FacialHair" pos="7" />
+    <field type="int32" name="ID" primary="yes" />
+    <field type="int32" name="DisplayRaceID" pos="0" />
+    <field type="int32" name="DisplaySexID" pos="1" />
+    <field type="int32" name="DisplayClassID" pos="2" />
+    <field type="int32" name="Flags" pos="3" />
+    <field type="int32" name="BakeMaterialResourcesID" pos="4" />
+    <field type="int32" name="HDBakeMaterialResourcesID" pos="5" />
   </table>
-  -->
+  <table name="CreatureDisplayInfoOption">
+    <field type="int32" name="ID" primary="yes" />
+    <field type="int32" name="ChrCustomizationOptionID" pos="0" />
+    <field type="int32" name="ChrCustomizationChoiceID" pos="1" />
+    <field type="int32" name="CreatureDisplayInfoExtraID" relationshipData="yes" />
+  </table>
   <table name="CreatureDisplayInfoGeosetData">
     <field type="int32" name="ID" primary="yes" />
     <field type="uint8" name="GeosetIndex" pos="0" />

@@ -125,6 +125,16 @@ public:
 
   bool isNPC;
 
+  // The body texture the game baked for an NPC built from a character model
+  // (CreatureDisplayInfoExtra.BakeMaterialResourcesID, as a texture file): skin, face,
+  // underwear and the armour of the NPC in one image. While it is set, WoWModel::refresh()
+  // uses it as the base of the body texture instead of the customization's skin layers;
+  // the equipment is still composed over it. It describes exactly the NPC as loaded, so it
+  // is dropped as soon as the look is changed: by reset(), by any set(), and by putting on
+  // or taking off an item (WoWItem::setId/setDisplayId).
+  void setNpcBake(uint fileDataId) { npcBake_ = fileDataId; }
+  uint npcBake() const { return npcBake_; }
+
   std::map <uint, uint> geosets; // map <geoset type, geosetid>
   std::vector<TextureCustomization> textures;
 
@@ -220,6 +230,7 @@ private:
 
   WoWModel * model_;
   bool isDemonHunter_;
+  uint npcBake_ = 0;
 
   std::map<uint, uint> currentCustomization_; // map <ChrCustomizationOption::ID, ChrCustomizationChoice::ID>
 

@@ -60,6 +60,9 @@ class _WOWITEM_API_ WoWItem : public Component
     int id() const { return id_; }
 
     void setDisplayId(int id);
+    // The ItemDisplayInfo the slot shows. For an NPC's equipment (setDisplayId) it is the
+    // only identification there is: id() stays -1 then.
+    int displayId() const { return displayId_; }
     void setLevel(int level);
     void setModifierId(int id);
 
