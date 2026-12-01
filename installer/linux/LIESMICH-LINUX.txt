@@ -1,0 +1,125 @@
+Linux
+-----
+MViewer gibt es fuer Linux als eine einzelne Datei:
+
+    MViewer-<Version>-x86_64.AppImage
+
+Sie wird nicht installiert. Herunterladen, als ausfuehrbar markieren, starten --
+Wine ist dafuer nicht noetig. Alles, was sonst in dieser Datei steht (Bedienung,
+Online-Modus, Export, Befehlszeile), gilt unveraendert; wo "MViewer.exe" steht,
+ist hier die AppImage-Datei gemeint.
+
+Voraussetzungen
+
+- ein 64-Bit-Linux (x86_64), dessen glibc mindestens so neu ist wie die von
+  Ubuntu 22.04 (Version 2.35); das trifft auf Arch, CachyOS und alle anderen
+  aktuellen Distributionen zu
+- OpenGL mit installiertem Grafiktreiber
+- X11. In einer Wayland-Sitzung (KDE Plasma, GNOME) laeuft das Programm ueber
+  XWayland, das dort normalerweise schon vorhanden ist. Ganz ohne X-Server
+  startet es nicht.
+- die Bibliotheken, die jeder Linux-Desktop mitbringt: libX11, libxcb, libICE,
+  libSM, libGL (libglvnd), fontconfig, FreeType, HarfBuzz, zlib, libgpg-error
+  und libcom_err. Unter Arch und CachyOS sind das die Pakete libx11, libxcb,
+  libice, libsm, libglvnd, fontconfig, freetype2, harfbuzz, zlib, libgpg-error
+  und e2fsprogs; mit KDE Plasma sind sie alle schon installiert.
+- FUSE (das Programm fusermount3, Paket fuse3), damit die Datei beim Start
+  eingehaengt werden kann. Ohne FUSE startet sie trotzdem, siehe unten.
+- Plattenplatz wie unter Windows; die AppImage-Datei selbst hat rund 44 MB.
+
+Qt, OpenSSL und das FBX SDK bringt die Datei mit. Ein installiertes Qt wird
+weder gebraucht noch benutzt, und welche OpenSSL-Version das System hat, spielt
+keine Rolle.
+
+Start
+
+    chmod +x MViewer-<Version>-x86_64.AppImage
+    ./MViewer-<Version>-x86_64.AppImage
+
+Oder im Dateimanager: in den Eigenschaften der Datei "ausfuehrbar" anhaken und
+sie dann oeffnen. Beim ersten Start fragt das Programm wie unter Windows, woher
+die Spieldaten kommen sollen. Vorher sieht es in den ueblichen Wine-Ordnern nach
+einer WoW-Installation und nimmt eine gefundene ohne Rueckfrage: geprueft sind
+~/.wine und Lutris (~/Games/<Name>); die Ordner von Bottles und Steam/Proton
+werden ebenfalls durchsucht, sind aber ungetestet. Wer WoW ohnehin unter Wine
+installiert hat, kann dessen Ordner also weiter als Datenquelle nutzen -- sonst
+im Dialog "WoW-Ordner waehlen ..." -- und ohne Installation geht "Online laden".
+
+Parameter werden einfach angehaengt:
+
+    ./MViewer-<Version>-x86_64.AppImage 917116 --online eu --locale deDE
+    ./MViewer-<Version>-x86_64.AppImage 917116 --online eu --shot orc.png
+
+Anders als unter Windows duerfen die Pfade in --shot, --export und --cache
+relativ sein; sie gelten ab dem Ordner, in dem der Befehl eingegeben wurde. Den
+Zielordner eines Exports legt das Programm nicht an, er muss schon da sein.
+
+Ohne FUSE meldet die Datei "No suitable fusermount binary found" und entpackt
+sich stattdessen vor dem Start nach /tmp (rund 250 MB); das Programm laeuft dann
+von dort. Dasselbe laesst sich mit
+
+    ./MViewer-<Version>-x86_64.AppImage --appimage-extract-and-run [Parameter]
+
+auch verlangen. Der entpackte Ordner /tmp/appimage_extracted_... bleibt nach
+dem Beenden liegen und wird beim naechsten Start wiederverwendet; wer den Platz
+braucht, loescht ihn von Hand.
+
+Eintrag im Anwendungsmenue
+
+    ./MViewer-<Version>-x86_64.AppImage --install-menu-entry
+
+legt fuer den angemeldeten Benutzer einen Menueeintrag mit Symbol an, der auf
+die Datei an ihrem jetzigen Ort zeigt (~/.local/share/applications/
+mviewer.desktop und Symbole unter ~/.local/share/icons). Wird die Datei
+verschoben oder durch eine neue Version mit anderem Namen ersetzt, den Aufruf
+mit der neuen Datei wiederholen. --remove-menu-entry nimmt den Eintrag wieder
+heraus.
+
+Wo die Daten liegen
+
+Die AppImage-Datei wird nur gelesen. Was unter Windows neben MViewer.exe liegt,
+steht hier im Benutzerordner:
+
+    ~/.local/share/MViewer/                Einstellungen (userSettings/), Looks,
+                                           Protokoll, Datenbank-Cache
+                                           (wowdb.sqlite, rund 95 MB)
+    ~/.cache/MViewer/cdn-cache/            Download-Cache des Online-Modus
+
+Genauer: $XDG_DATA_HOME/MViewer und $XDG_CACHE_HOME/MViewer, falls diese
+Variablen gesetzt sind. Die Umgebungsvariable MVIEWER_DATA_HOME legt einen
+anderen Datenordner fest. Im Datenordner liegen ausserdem Verweise (symbolische
+Links) auf die mitgelieferten Dateien in der AppImage -- games/, dbd/,
+listfile.csv, extraEncryptionKeys.csv. Sie werden bei jedem Start neu gesetzt
+und zeigen nach dem Beenden ins Leere; das ist so gewollt. Weil sie immer der
+zuletzt gestarteten Datei gelten, ist es nicht vorgesehen, zwei MViewer
+gleichzeitig laufen zu lassen. Eine eigene, echte listfile.csv in diesem Ordner
+hat Vorrang vor der mitgelieferten.
+
+Aktualisieren und Entfernen
+
+Eine neue Version ist eine neue Datei: die alte loeschen, die neue starten.
+Einstellungen, Looks und Caches bleiben, weil sie im Benutzerordner liegen.
+Zum Entfernen die AppImage-Datei loeschen, gegebenenfalls vorher den
+Menueeintrag mit --remove-menu-entry, und wer auch die Daten loswerden will, die
+beiden Ordner oben.
+
+Was unter Linux anders ist
+
+- Kein Setup, keine Deinstallation, keine Verknuepfungen ausser dem
+  Menueeintrag oben.
+- Datei-Dialoge sind die von Qt, nicht die des Desktops. Sie oeffnen im zuletzt
+  benutzten Ordner, sonst im Benutzerordner.
+- Das Fenster hat wie unter Windows keinen Rahmen des Systems. Verschieben an
+  der Titelleiste, Groesse aendern am Griff unten rechts; an Bildschirmkanten
+  rastet es nicht ein.
+- Das Blender-Add-on wird nach ~/.config/blender/<Version> installiert. Ein
+  Blender aus Flatpak oder Snap hat seinen Ordner woanders und wird nicht
+  gefunden.
+- "Spieldaten-Quelle ..." > "Jetzt neu starten" startet die AppImage-Datei neu.
+
+Stand der Pruefung: Das Paket ist unter Ubuntu 22.04 gebaut und unter Ubuntu
+22.04, Ubuntu 24.04 und einem aktuellen Arch Linux (glibc 2.44, Mesa 26, nur
+OpenSSL 4 im System) gestartet worden -- Online-Modus, Modellanzeige, Export
+nach OBJ, STL und FBX. Alles mit Software-OpenGL (Mesa llvmpipe) auf einem
+virtuellen X-Bildschirm. Auf einem echten Desktop mit Grafikkarte und unter
+CachyOS selbst ist es noch nicht gelaufen; Rueckmeldungen dazu sind willkommen.

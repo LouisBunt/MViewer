@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MViewer
+GenericName=World of Warcraft Model Viewer
+GenericName[de]=Modellbetrachter für World of Warcraft
+Comment=View and export World of Warcraft models, characters and items
+Comment[de]=Modelle, Charaktere und Gegenstände aus World of Warcraft ansehen und exportieren
+Exec=mviewer
+Icon=mviewer
+Terminal=false
+Categories=Graphics;3DGraphics;Viewer;
+StartupWMClass=MViewer

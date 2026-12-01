@@ -3,7 +3,7 @@
 ###################
 
 # define policies to avoid warnings
-include(${CMAKE_SOURCE_DIR}/cmake/policies.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/policies.cmake)
 
 #############################
 #  platform specific part   #
@@ -59,3 +59,8 @@ endmacro()
 macro(use_sqlite)
   list(APPEND src sqlite3.c)
 endmacro()
+
+# Linux builds against system packages; linux.cmake redefines the macros above for that.
+if(NOT WIN32)
+  include(${CMAKE_CURRENT_LIST_DIR}/linux.cmake)
+endif()

@@ -32,6 +32,7 @@
 // STL
 
 // Qt
+#include <QDir>
 #include <QFileInfo>
 
 // Externals
@@ -410,7 +411,7 @@ bool OBJExporter::exportModelMaterials(WoWModel * model, QTextStream & file, QSt
       file << val << "\n";
 
       file << "map_Kd " << tex << "\n";
-      tex = QFileInfo(mtlFile).absolutePath() + "\\" + tex;
+      tex = QFileInfo(mtlFile).absolutePath() + QDir::separator() + tex; // '\\' on Windows
       texToExport[tex.toStdWString()] = model->getGLTexture(p->tex);
     }
   }

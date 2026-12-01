@@ -89,3 +89,10 @@ if(NOT MSVC)
 endif()
 target_link_libraries(animtest Qt5::Core)
 add_test(NAME animation_tracks COMMAND animtest)
+
+# 64-bit columns of the game's tables (engine/Source/games/wow/wdcfield.h) and the race masks
+# kept in them (RaceMask.h). Both headers are plain C++, so the test builds a record by hand:
+# no Qt, no game data, no engine build.
+add_executable(wdctest wdctest/main.cpp)
+target_include_directories(wdctest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine/Source/games/wow)
+add_test(NAME wdc_fields COMMAND wdctest)

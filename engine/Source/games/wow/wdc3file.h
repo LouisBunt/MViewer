@@ -1,6 +1,8 @@
 #ifndef WDC3FILE_H
 #define WDC3FILE_H
 
+#include <cstdint>
+
 #include "types.h"
 #include "wdb5file.h"
 
@@ -117,6 +119,7 @@ private:
   void readWDC3Header();
 
   bool readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const;
+  bool readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const;
 
   // Start of the field declared at `fieldPos` inside a SPARSE record, found by walking the
   // fields in front of it. Null if the walk would leave the section buffer.
@@ -126,6 +129,15 @@ private:
 
   uint32 readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
   int32 readSignedBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
+
+  // How many bytes there are to read at a record: up to the end of the section buffer it
+  // lies in. 0 for a record that lies in none.
+  size_t recordBytes(unsigned int recordIndex) const;
+  // A field's block in the pallet data and how many bytes of it there are. Null if the field
+  // has none.
+  const unsigned char * palletBlock(unsigned int fieldIndex, size_t & bytes) const;
+  // The entry a record has in a field's common data. False if it has none.
+  bool commonValue(unsigned int recordIndex, unsigned int fieldIndex, std::uint32_t & value) const;
 
   header m_header;
   section_header * m_sectionHeader;
@@ -137,10 +149,32 @@ private:
 
   unsigned char * m_sectionData;
   size_t m_sectionDataSize;
+  // Records from this index on come from the sections after the first (m_extraSectionData).
+  size_t m_firstExtraRecord;
   unsigned char * m_palletData;
   // Buffers for sections beyond section 0 (WDC3 is multi-section). m_recordOffsets points
   // directly into these, so they must outlive parsing; freed in the destructor.
   std::vector<unsigned char *> m_extraSectionData;
+
+  // The sections among them whose records were taken over, in the order of their records.
+  struct ExtraSection
+  {
+    size_t firstRecord;           // index of its first record in m_recordOffsets
+    size_t recordCount;
+    const unsigned char * data;   // its buffer, one of m_extraSectionData
+    size_t size;                  // and how many bytes that has
+    size_t stringsBegin;          // where its texts begin in the buffer, behind the records
+    size_t stringsSize;           // and how many bytes of them there are
+    // A text field holds the distance from itself to its text, measured as if the records of
+    // all sections lay in one row and the texts of all sections behind them. In the buffer
+    // only this section's records lie in front of its texts, so what does not lie between
+    // is taken off: the records of the sections after this one and the texts of the
+    // sections before it.
+    std::uint64_t stringShift;
+  };
+  std::vector<ExtraSection> m_extraSections;
+  // The section a record from m_firstExtraRecord on belongs to. Null if it has none.
+  const ExtraSection * extraSection(unsigned int recordIndex) const;
 };
 
 #endif

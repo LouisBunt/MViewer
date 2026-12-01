@@ -142,6 +142,16 @@ hashes only with `CASC_STRICT_DATA_CHECK`, while a single-frame file has none.
   buffer. The behaviour is unchanged. GCC 13 at -O2 reported both (`-Warray-bounds`,
   `-Wmaybe-uninitialized`) once the download code above was inlined differently.
 
+## 7. Local installations that cannot be written to (outside Windows)
+
+Not part of the online mode: this one is for the Linux build, where a WoW folder often lies on
+a read-only mount or belongs to another user.
+
+- `CascFiles.cpp`, `CheckCascBuildFileExact`: the search for `.build.info` opens the file only
+  to see that it exists. Outside Windows (`#ifndef CASCLIB_PLATFORM_WINDOWS`) it is opened with
+  `STREAM_FLAG_READ_ONLY | STREAM_FLAG_WRITE_SHARE` instead of flags 0, which asked for write
+  access and made such an installation look like none at all. The Windows call is unchanged.
+
 ## Error codes an online read or open can end with
 
 | Code | Windows | Linux | Meaning |

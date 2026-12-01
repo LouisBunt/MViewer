@@ -1,0 +1,144 @@
+# Builds the Linux package on a GitHub-hosted runner: engine, application and tests in one
+# CMake build, then installer/linux/build-appimage.sh packs the result into
+# MViewer-<version>-x86_64.AppImage. The file is attached to the run as the artifact
+# "MViewer-Linux". For a tag v<version> it is also added to the GitHub release of that tag,
+# which the Windows workflow creates (windows-build.yml, job "release").
+#
+# Ubuntu 22.04 on purpose: an AppImage runs on systems whose glibc is at least as new as the
+# build machine's, so the oldest supported runner reaches the most distributions.
+#
+# What the repository does not carry is fetched here, as in the Windows build:
+#   Qt 5.15, GLEW, GLU             Ubuntu packages; the AppImage carries its own copies
+#   FBX SDK 2020.3.9               the FBX exporter, and libfbxsdk.so in the package
+#   listfile.csv                   the newest release of wowdev/wow-listfile
+#   AppImage runtime               pinned by hash in build-appimage.sh
+name: Linux build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  appimage:
+    name: Build the AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      LISTFILE_URL: https://github.com/wowdev/wow-listfile/releases/latest/download/community-listfile.csv
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake \
+            qtbase5-dev libqt5svg5-dev qt5-image-formats-plugins \
+            libglew-dev libglu1-mesa-dev zlib1g-dev libbz2-dev \
+            patchelf squashfs-tools desktop-file-utils \
+            xvfb xauth libgl1-mesa-dri
+
+      # Autodesk's installation program is opened, not run, as the Windows build does with
+      # 7-Zip. Lands in engine/ThirdParty/fbx_linux, where the build looks for it.
+      - name: FBX SDK 2020.3.9
+        run: installer/linux/fetch-fbxsdk.sh
+
+      # Not in the repository (about 150 MB). The same place the Windows build puts it; the
+      # Linux build links it into its program folder from there.
+      - name: listfile.csv (wowdev/wow-listfile)
+        run: |
+          out=engine/bin_support/wow/listfile.csv
+          curl -fsSL --retry 3 -o "$out" "$LISTFILE_URL"
+          awk -v s="$(stat -c %s "$out")" 'BEGIN { printf "listfile.csv: %.1f MB\n", s / 1048576 }'
+
+      # WMV_BUILD_FBX=ON: a missing SDK stops the build instead of leaving the exporter out.
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWMV_BUILD_FBX=ON -DWMV_FETCH_LISTFILE=OFF
+
+      - name: Build the engine, the application and the tests
+        run: cmake --build build --parallel
+
+      - name: Build the AppImage
+        run: installer/linux/build-appimage.sh --build-dir build --out installer/dist
+
+      - name: Upload the AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: MViewer-Linux
+          path: installer/dist/MViewer-*-x86_64.AppImage
+          if-no-files-found: error
+          # Already compressed inside; zipping it again only costs time.
+          compression-level: 0
+          retention-days: 14
+
+      # After the upload, so a failing test still leaves the AppImage to look at.
+      - name: Tests
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      # The packed program itself, from another folder and with an empty home: it has to find
+      # its libraries and Qt's plugins inside the image, open a window on the X server and
+      # write only below that home. Without game data a scripted run ends with code 1 after
+      # saying so in its trace; anything else (a library that does not load, no display)
+      # ends differently.
+      - name: Start the AppImage
+        run: |
+          image="$(ls "$PWD"/installer/dist/MViewer-*-x86_64.AppImage)"
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$home"
+          cd "$RUNNER_TEMP"
+          rc=0
+          env -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_CONFIG_HOME HOME="$home" \
+            xvfb-run -a -s "-screen 0 1600x900x24" \
+            "$image" --appimage-extract-and-run --shot "$RUNNER_TEMP/shot.png" || rc=$?
+          trace="$home/.local/share/MViewer/userSettings/qt-frontend-trace.txt"
+          cat "$trace" || true
+          [ "$rc" = 1 ] || { echo "expected exit code 1, got $rc"; exit 1; }
+          grep -q "no game data source" "$trace"
+
+  release:
+    name: Add the AppImage to the release
+    # Only for a version tag. The release itself -- title, notes, the Windows setup -- is made
+    # by the Windows workflow from the same tag, or by hand on github.com. This job never
+    # creates it, so the two workflows cannot both try to: it waits until the release is
+    # there and then adds its one file.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [appimage]
+    runs-on: ubuntu-latest
+    # The Windows build may take up to two hours before it publishes.
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MViewer-Linux
+          path: dist
+
+      - name: Wait for the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="dist/MViewer-$version-x86_64.AppImage"
+          [ -f "$image" ] || { echo "no $image -- does the tag match the version in CMakeLists.txt?"; exit 1; }
+          for minute in $(seq 1 140); do
+            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" "$image" --clobber
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "no release for $GITHUB_REF_NAME after 140 minutes -- did the Windows build fail?"
+          echo "The AppImage is in this run's artifact MViewer-Linux and can be added by hand."
+          exit 1

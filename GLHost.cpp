@@ -11,7 +11,11 @@
 
 #include <cmath>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "LinuxPlatform.h"
+#endif
 
 #include "glm/gtc/type_ptr.hpp"
 
@@ -67,6 +71,7 @@ bool GLHost::initVideo()
   // VideoSettings does NOT create a context: Init() only runs glewInit(), which
   // already requires one to be current, and SetCurrent()/SwapBuffers() use hDC/hRC
   // that somebody else must fill in. Under wx that somebody is wxGLCanvas.
+#ifdef _WIN32
   HWND hwnd = reinterpret_cast<HWND>(winId());
   HDC dc = ::GetDC(hwnd);
   if (!dc) {
@@ -98,6 +103,14 @@ bool GLHost::initVideo()
   video.hWnd = hwnd;
   video.hDC = dc;
   video.hRC = rc;
+#else
+  // The same through Qt, which creates a GLX context on this widget's X window. The engine
+  // reaches it through the two functions it is given here.
+  if (!linuxplatform::createGLContext(this, &error_))
+    return false;
+  video.makeCurrentHook = &linuxplatform::makeGLContextCurrent;
+  video.swapBuffersHook = &linuxplatform::swapGLBuffers;
+#endif
   video.desktopBPP = 32;
 
   if (!video.Init()) {              // glewInit() -- valid now that a context is current

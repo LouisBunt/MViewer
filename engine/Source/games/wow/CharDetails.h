@@ -8,6 +8,7 @@
 #ifndef _CHARDETAILS_H_
 #define _CHARDETAILS_H_
 
+#include <cstdint>
 #include <set>
 
 #include "CharTexture.h"
@@ -141,6 +142,10 @@ public:
   // accessors to customization
   uint get(uint chrCustomizationOptionID) const;
   void set(uint chrCustomizationOptionID, uint chrCustomizationChoiceID);
+  // The choices to offer for an option, in the game's order: those this character can have,
+  // and the option's current choice (get()) even if it is not one of them. set() takes any
+  // choice, so a look or an import may have set one that is not offered; it stays in the
+  // list until another one is set.
   std::vector<uint> getCustomizationChoices(const uint chrCustomizationOptionID);
 
   // True if chrCustomizationOptionID is one of THIS model's customization options
@@ -152,6 +157,32 @@ public:
  
   void setDemonHunterMode(bool val);
   bool isDemonHunter() const { return isDemonHunter_; }
+
+  // Looks the game keeps for creatures that use a player model: 19 of the orc's 35 skin
+  // colours, the "Primalist" eye colours, the eye shapes "Slit/Star/Glow", "Skardyn" hair on
+  // the Earthen (see isChoiceAvailable). On a race that players can be they are left out
+  // unless this is switched on. Off by default.
+  //
+  // One switch for the whole program, not per character. It changes what
+  // getCustomizationChoices(), reset() and randomise() take into account from the next call
+  // on, and nothing else: no choice is set or taken back and no event is sent. After
+  // changing it, whoever shows choice lists has to ask getCustomizationChoices() again for
+  // every option; after switching it off, an option whose current choice (get()) is such a
+  // look keeps it, and keeps it in its list, until another one is set().
+  //
+  // After switching it ON, call chooseForOptionsWithoutChoice() on every character that is
+  // loaded. The eye shape (on the Nightborne the eye colour style) has nothing but such
+  // looks, so a character loaded with the switch off has no choice for it. The option then
+  // appears in the lists without one, and the fourteen eye colours that act through it
+  // change nothing until it has one. A character loaded with the switch on gets that
+  // choice from reset().
+  static void setShowCreatureLooks(bool show);
+  static bool showCreatureLooks();
+
+  // Gives every option that has no choice (get() == 0) the first choice it is offered, the
+  // one reset() would have given it; options that have a choice keep it. Sends
+  // CHOICE_LIST_CHANGED for each option it sets and refreshes the model once.
+  void chooseForOptionsWithoutChoice();
 
   // True while reset()/randomise() are applying a choice to every option in one
   // pass. Listeners (e.g. CharControl) must NOT trigger a full model refresh per
@@ -232,12 +263,33 @@ private:
   // map has no requirement and is always available. See isChoiceAvailable().
   struct ChoiceReq
   {
-    long long raceMask = 0;
+    std::uint64_t raceMask = 0; // RaceMasks, both halves; the bits are ChrRaces.PlayableRaceBit (RaceMask.h)
     long long classMask = 0;
+    bool forPlayers = true;   // ReqType has 0x1; without it the look belongs to creatures only
     bool unlockGated = false; // ReqAchievementID / ReqQuestID / ReqItemModifiedAppearanceID set
   };
   std::map<uint, ChoiceReq> choiceReq_;
+  bool meetsRequirement(uint chrCustomizationChoiceID) const;
+
+  // Whether a choice is offered: it meets its requirement, and if it only acts together
+  // with other choices (choiceActsWith_), one of those meets its own.
   bool isChoiceAvailable(uint chrCustomizationChoiceID) const;
+
+  // ChrCustomizationChoice::ID -> the choices of this model its elements are related to,
+  // for the choices that have no element of their own: such a choice changes nothing
+  // unless one of the related ones is chosen. Read by readRelatedChoices().
+  std::map<uint, std::vector<uint> > choiceActsWith_;
+  void readRelatedChoices(int chrModelID);
+
+  // What the requirements above are checked against, read from ChrRaces for the model's
+  // race by readRaceForRequirements(): the race's bit in a race mask, and whether players
+  // can be of that race. A form that a playable race takes (the Dracthyr visage, the
+  // worgen's human form) counts as that race. raceKnown_ is false when the table could not
+  // tell; no choice is then held back on account of the race.
+  void readRaceForRequirements(int raceID);
+  bool raceKnown_ = false;
+  int raceBit_ = -1;
+  bool playerRace_ = false;
 
   // When a choice adds a skinned model whose texture comes from a direct-bind material
   // gated by another option (e.g. the DH blindfold texture is gated by the DH eye-glow
@@ -252,6 +304,8 @@ private:
   bool batchUpdate_ = false;
   std::map<uint, CustomizationElements> customizationElementsPerOption_; // keep track of current elements applied for a given option
   std::vector<std::pair<uint, std::pair<uint, uint> > > models_; // vector < pair < GameFileId, pair <GeosetType, GeosetID> > >
+
+  static bool SHOW_CREATURE_LOOKS_; // setShowCreatureLooks()
 
   static std::multimap<uint, int> LINKED_OPTIONS_MAP_; // multimap < child ChrCustomizationOption::ID, parent ChrCustomizationOption::ID>
                                                        // (ie, <markings color, markings> or <tattoo color, tattoo>)

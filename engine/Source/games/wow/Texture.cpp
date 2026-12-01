@@ -114,7 +114,7 @@ void Texture::load()
       return;
     }
 
-    BYTE *buffer = NULL;
+    unsigned char *buffer = NULL;
     unsigned char *buf = new unsigned char[sizes[0]];
 
     file->seek(offsets[0]);

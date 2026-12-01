@@ -157,6 +157,12 @@ gamefile(file)
   showParticles = false;
   showTexture = true;
   mirrored_ = false;
+#ifndef _WIN32
+  // Nothing ever sets this one, and what a fresh block of heap holds differs from one C
+  // library to the next: the same build drew a weapon on the character's back on Ubuntu and
+  // in its hand on Arch. In the hand is what the item code does for false.
+  bSheathe = false;
+#endif
 
   charModelDetails.Reset();
 

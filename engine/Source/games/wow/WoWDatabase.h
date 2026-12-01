@@ -53,6 +53,11 @@ namespace wow
     int pos;
     bool isCommonData;
     bool isRelationshipData;
+
+    // database.xml, formerName="...": what the game called this field before it was
+    // renamed. A table layout that only knows the old name still gets the field's position
+    // from it (WoWDatabase::refreshStructures). Empty if the field was never renamed.
+    QString formerName;
   };
 
   class _WOWDATABASE_API_ WoWDatabase : public core::GameDatabase

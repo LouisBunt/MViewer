@@ -3,10 +3,17 @@
 #include <algorithm>
 #include <string>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QSaveFile>
+#ifdef Q_OS_LINUX
+#include <QSettings>
+#include <QStandardPaths>
+
+#include "LinuxPlatform.h"
+#endif
 
 #include "ExporterPlugin.h"
 #include "PluginManager.h"
@@ -20,10 +27,18 @@ namespace {
 // an add-on installed into Blender before the rename looks there and nowhere else.
 QString lastExportFilePath()
 {
+#ifdef Q_OS_LINUX
+  // No folder of its own in the home directory there: with the program's other data, in
+  // $XDG_DATA_HOME/MViewer, where the add-on looks first on Linux. Not the working directory --
+  // MVIEWER_DATA_HOME can move that, and the add-on could not know where to.
+  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+         + "/MViewer/last_export.txt";
+#else
   QString base = qEnvironmentVariable("LOCALAPPDATA");
   if (base.isEmpty())
     base = QDir::homePath();
   return base + "/WMVMidnight/last_export.txt";
+#endif
 }
 
 // One "FBX:<absolute path>" line. QSaveFile so the add-on can never read a half-written
@@ -48,7 +63,12 @@ int ExportController::loadPlugins()
 {
   formats_.clear();
 
+#ifdef Q_OS_LINUX
+  // The working directory is the per-user data folder there; the plugins stay with the program.
+  PLUGINMANAGER.init((QCoreApplication::applicationDirPath() + "/plugins").toStdString());
+#else
   PLUGINMANAGER.init("./plugins");
+#endif
 
   for (auto it = PLUGINMANAGER.begin(); it != PLUGINMANAGER.end(); ++it) {
     auto* exporter = dynamic_cast<ExporterPlugin*>(*it);
@@ -88,11 +108,26 @@ QString ExportController::exportModel(WoWModel* model, int formatIndex, QWidget*
   // A cancelled dialog must not leave the previous export's report standing.
   lastReport_.clear();
 
+#ifdef Q_OS_LINUX
+  // A bare file name makes the dialog open in the working directory, and on Linux that is the
+  // program's own data folder. Start where the last export went, or in the home folder.
+  QSettings dirs(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+  const QString suggested =
+    QDir(linuxplatform::dialogFolder(dirs.value(QStringLiteral("dirs/export")).toString()))
+      .filePath(QFileInfo(model->name()).baseName());
+  // And with the extension seen to, which the Windows dialog does by itself.
+  const QString path = linuxplatform::saveFileName(
+    parent, QString::fromStdWString(f.plugin->fileSaveTitle()), suggested, f.filter);
+#else
   const QString suggested = QFileInfo(model->name()).baseName();
   const QString path = QFileDialog::getSaveFileName(
     parent, QString::fromStdWString(f.plugin->fileSaveTitle()), suggested, f.filter);
+#endif
   if (path.isEmpty())
     return QString();          // cancelled -- not an error
+#ifdef Q_OS_LINUX
+  dirs.setValue(QStringLiteral("dirs/export"), QFileInfo(path).absolutePath());
+#endif
 
   return exportTo(model, formatIndex, path);
 }

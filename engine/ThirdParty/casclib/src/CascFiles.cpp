@@ -1814,7 +1814,14 @@ DWORD CheckCascBuildFileExact(CASC_BUILD_FILE & BuildFile, LPCTSTR szLocalPath)
         if(!_tcsicmp(BuildTypes[i].szFileName, szFileType))
         {
             // We also try to open the file
+#ifdef CASCLIB_PLATFORM_WINDOWS
             if((pStream = FileStream_OpenFile(szLocalPath, 0)) != NULL)
+#else
+            // Only to see that it is there. Asking for write access made an installation that
+            // can be read but not written (a read-only mount, another user's files) look
+            // like no installation at all.
+            if((pStream = FileStream_OpenFile(szLocalPath, STREAM_FLAG_READ_ONLY | STREAM_FLAG_WRITE_SHARE)) != NULL)
+#endif
             {
                 CascStrCopy(BuildFile.szFullPath, _countof(BuildFile.szFullPath), szLocalPath);
                 BuildFile.szPlainName = GetPlainFileName(BuildFile.szFullPath);

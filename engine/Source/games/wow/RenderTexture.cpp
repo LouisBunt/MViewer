@@ -5,6 +5,8 @@
 
 #include "logger/Logger.h"
 
+#include <cmath> // powf
+
 
 bool CHECK_FRAMEBUFFER_STATUS()
 {
@@ -69,8 +71,13 @@ void RenderTexture::InitGL()
 void RenderTexture::Init(int width, int height, bool fboMode, bool floatFormat)
 {
   GLenum err;
+#ifdef _WIN32
   canvas_hDC = wglGetCurrentDC();
   canvas_hRC = wglGetCurrentContext();
+#else
+  canvas_hDC = NULL;
+  canvas_hRC = NULL;
+#endif
 
   m_texID = 0;
   m_FBO = fboMode;
@@ -173,6 +180,11 @@ void RenderTexture::Init(int width, int height, bool fboMode, bool floatFormat)
   }
   else
   { // Pixel Buffer Mode
+#ifndef _WIN32
+    // A pbuffer is a WGL object. Every driver in use has frame buffer objects, so there is no
+    // GLX counterpart; without them there is nothing to render into.
+    LOG_ERROR << "No frame buffer objects, and no PixelBuffer on this platform: nothing is rendered.";
+#else
     LOG_INFO << "Attempting to create a PixelBuffer.";
 
     //-------------------------------------------------------------------------
@@ -301,6 +313,7 @@ void RenderTexture::Init(int width, int height, bool fboMode, bool floatFormat)
       err = glGetError();
       LOG_ERROR << "wglMakeCurrent() Failed! Could not return the context back to the wxGLCanvas!" << err;
     }
+#endif // _WIN32
   }
 }
 
@@ -308,21 +321,25 @@ void RenderTexture::BindTexture()
 {
   glBindTexture(m_texFormat, m_texID);
 
+#ifdef _WIN32
   if (!m_FBO) {
     if(!wglBindTexImageARB(m_hPBuffer, WGL_FRONT_LEFT_ARB )) {
       LOG_ERROR << "Could not bind PixelBuffer to render texture!";
     }
   }
+#endif
 }
 
 
 void RenderTexture::ReleaseTexture()
 {
+#ifdef _WIN32
   if (!m_FBO) { // If its a pixelbuffer, release the texture
     if(!wglReleaseTexImageARB(m_hPBuffer, WGL_FRONT_LEFT_ARB)) {
       LOG_ERROR << "Could not release Texture from the PixelBuffer!";
     }
   }
+#endif
 
   glBindTexture(m_texFormat, 0);
 }
@@ -336,6 +353,7 @@ void RenderTexture::BeginRender()
     //glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, m_texFormat, m_texID, 0);
 
   } else { // Pixel Buffer
+#ifdef _WIN32
     int flag = 0;
     wglQueryPbufferARB(m_hPBuffer, WGL_PBUFFER_LOST_ARB, &flag );
 
@@ -346,6 +364,7 @@ void RenderTexture::BeginRender()
 
     if (!wglMakeCurrent(m_hDC, m_hRC))
       LOG_ERROR << "Could not make the PixelBuffer's context current.";
+#endif
   }
 }
 
@@ -358,8 +377,10 @@ void RenderTexture::EndRender()
 
 
   } else { //PBuffer
+#ifdef _WIN32
     if (!wglMakeCurrent(canvas_hDC, canvas_hRC))
       LOG_ERROR << "Could not return the context back to the primary window.";
+#endif
   }
 }
 
@@ -374,6 +395,7 @@ void RenderTexture::Shutdown()
     glDeleteFramebuffersEXT(1, &m_frameBuffer);
     glDeleteRenderbuffersEXT(1, &m_depthRenderBuffer);
   } else {
+#ifdef _WIN32
     wglMakeCurrent(m_hDC, m_hRC);
 
     // Don't forget to clean up after our pixelbuffer...
@@ -387,5 +409,6 @@ void RenderTexture::Shutdown()
     }
 
     wglMakeCurrent(canvas_hDC, canvas_hRC);
+#endif
   }
 }

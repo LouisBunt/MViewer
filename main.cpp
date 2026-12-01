@@ -61,6 +61,11 @@
 #include "SourceDialog.h"
 #include "TimelinePanel.h"
 #include "MainWindow.h"
+#ifdef Q_OS_LINUX
+#include <clocale>
+
+#include "LinuxPlatform.h"
+#endif
 
 #include "Game.h"
 #include "GameFile.h"
@@ -115,6 +120,11 @@ static QStringList argList()
 // True when the run is driven by a script (--shot / --export and friends). A modal dialog
 // there would block forever instead of failing, so those runs report to the trace and exit.
 static bool g_scripted = false;
+#ifdef Q_OS_LINUX
+// A scripted run in which an export or the 3D view failed ends with a status other than 0, so
+// that a smoke test can rely on it. (On Windows such a run ends with 0, as it always did.)
+static bool g_scriptFailed = false;
+#endif
 
 // The source this run uses -- for the error texts, which differ between a folder and the CDN.
 static GameSource g_source;
@@ -140,7 +150,12 @@ static GameSource resolveGameSource(LoadingSplash* splash, const gamesource::Arg
 
   // Nothing remembered, or the remembered folder is gone. The default path first, silently:
   // someone who has WoW where Battle.net puts it never sees a question -- exactly as before.
+#ifdef Q_OS_LINUX
+  // There is no such fixed path on Linux; the game sits in a Wine prefix (LinuxPlatform.h).
+  const QString folder = linuxplatform::findWoWInstall();
+#else
   const QString folder = QString::fromLatin1(kDefaultFolder);
+#endif
   if (gamesource::looksLikeWoWInstall(folder)) {
     src.kind = GameSource::Local;
     src.folder = folder;
@@ -276,7 +291,11 @@ static int fatalStart(LoadingSplash* splash, QWidget* win, const QString& what,
     win->close();
   if (box.clickedButton() == change && offerSourceChange()) {
     trace("restarting for the new game data source");
+#ifdef Q_OS_LINUX
+    QProcess::startDetached(linuxplatform::programFile(), QStringList());
+#else
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+#endif
     return 0;
   }
   return 1;
@@ -432,6 +451,11 @@ static bool markAsCharacter(WoWModel* m)
 
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_LINUX
+  // Before the first trace line: it is written relative to the working directory, which on
+  // Linux is a per-user folder rather than the program's (LinuxPlatform.h).
+  linuxplatform::prepare(argc, argv);
+#endif
   trace(QString("main entered -- %1 %2").arg(WMV_APP_NAME).arg(WMV_QT_VERSION));
   QApplication app(argc, argv);
 
@@ -444,7 +468,15 @@ int main(int argc, char** argv)
   //
   // Consequence for scripted runs: a RELATIVE --shot/--export path now lands next to the
   // executable, not in the caller's directory. Pass absolute paths there.
+#ifdef Q_OS_LINUX
+  // QApplication has just switched every locale category to the user's. Numbers in data are
+  // read and written by C functions all over the engine and the exporters, and on Windows
+  // they do so in the "C" locale -- under a German one "4.6" would be read as 4.
+  setlocale(LC_NUMERIC, "C");
+  linuxplatform::linkProgramData();
+#else
   QDir::setCurrent(QCoreApplication::applicationDirPath());
+#endif
 
   // Nothing in the Qt front-end ever registered a log sink, so every LOG_INFO/LOG_ERROR from
   // core.dll, wow.dll and the exporter plugins went nowhere -- while dialogs told the user to
@@ -490,6 +522,10 @@ int main(int argc, char** argv)
       break;
     }
   }
+#ifdef Q_OS_LINUX
+  if (!linuxplatform::sessionSupported(g_scripted))
+    return 1;
+#endif
 
   // --ui-scale <faktor> pins the interface scale. Without it the scale comes from the screen's
   // logical DPI. Qt's own AA_EnableHighDpiScaling is deliberately NOT used: on 5.13 it rounds
@@ -813,6 +849,21 @@ int main(int argc, char** argv)
   // that is NOT wrong. Someone who installed into C:\Program Files would go looking for a
   // corrupt install for hours. Test first and say what actually happened.
   {
+#ifdef Q_OS_LINUX
+    // On Linux all of this lives in the per-user data folder, the working directory.
+    QFile probe(QDir::currentPath() + "/.write-test");
+    if (!probe.open(QIODevice::WriteOnly)) {
+      return fatalStart(splash, win,
+        QObject::tr("In den Datenordner kann nicht geschrieben werden.\n\n"
+                    "MViewer legt dort seinen Datenbank-Cache (rund 80 MB), die Einstellungen "
+                    "und das Protokoll ab. Der Ordner ist normalerweise "
+                    "»~/.local/share/MViewer«; die Umgebungsvariable MVIEWER_DATA_HOME "
+                    "legt einen anderen fest."),
+        QDir::currentPath());
+    }
+    probe.close();
+    probe.remove();
+#else
     QFile probe(QCoreApplication::applicationDirPath() + "/.write-test");
     const bool writable = probe.open(QIODevice::WriteOnly);
     probe.close();
@@ -829,6 +880,7 @@ int main(int argc, char** argv)
                     "vorgeschlagenen Benutzerordner."),
         QCoreApplication::applicationDirPath());
     }
+#endif
   }
 
   // Without the database every character draws as untextured geosets and every equip is a
@@ -1090,6 +1142,20 @@ int main(int argc, char** argv)
   auto* exporters = new ExportController(win);
   const int nExporters = exporters->loadPlugins();
   trace(QString("exporters loaded: %1").arg(nExporters));
+#ifdef Q_OS_LINUX
+  // A plugin that is there but does not load -- typically the FBX exporter, when a library the
+  // FBX SDK needs is not installed -- is reported by the engine on stdout only.
+  {
+    const QStringList problems =
+      linuxplatform::pluginProblems(QCoreApplication::applicationDirPath() + "/plugins");
+    for (const QString& problem : problems) {
+      trace("  plugin NOT loaded: " + problem);
+      LOG_ERROR << "Plugin not loaded:" << problem;
+    }
+    if (!g_scripted)
+      linuxplatform::showPluginProblems(win, problems);
+  }
+#endif
 
   // The Export tab lives in the inspector; main owns the controller, so it is
   // installed here rather than in MainWindow's constructor.
@@ -1590,6 +1656,12 @@ int main(int argc, char** argv)
     const QString err = exporters->exportTo(host->model(), idx, a[1]);
     trace(err.isEmpty() ? QString("export OK -> %1").arg(a[1])
                         : QString("export FAILED: %1").arg(err));
+#ifdef Q_OS_LINUX
+    if (idx < 0)
+      trace(QString("  no exporter called '%1' is loaded").arg(a[0]));
+    if (!err.isEmpty())
+      g_scriptFailed = true;
+#endif
     // What the exporter measured on the written file (STL: size, footprint, warnings) --
     // the trace is the only place a headless run can show it.
     if (err.isEmpty() && !exporters->lastReport().isEmpty())
@@ -1612,6 +1684,9 @@ int main(int argc, char** argv)
     if (f.open(QIODevice::WriteOnly | QIODevice::Text))
       QTextStream(&f) << why << "\n";
     trace("FATAL: OpenGL init failed -- " + why);
+#ifdef Q_OS_LINUX
+    g_scriptFailed = true;
+#endif
 
     // This is the likeliest failure on hardware we have never seen -- remote desktop, a VM
     // without GPU passthrough, an ancient display driver. Writing it only to a file the user
@@ -1620,11 +1695,21 @@ int main(int argc, char** argv)
       QMessageBox box(QMessageBox::Critical, QString(WMV_APP_NAME),
                       QObject::tr("Die 3D-Ansicht konnte nicht gestartet werden."),
                       QMessageBox::Ok);
+#ifdef Q_OS_LINUX
+      box.setInformativeText(
+          QObject::tr("Das Programm braucht OpenGL über X11 (GLX). Häufige Ursachen:\n\n"
+                      "• kein OpenGL-Treiber installiert (Mesa bzw. der NVIDIA-Treiber)\n"
+                      "• Sitzung ohne GLX, etwa über SSH, VNC oder Remotedesktop\n"
+                      "• die Umgebungsvariable QT_QPA_PLATFORM nennt eine Plattform ohne "
+                      "OpenGL (offscreen, vnc …)\n"
+                      "• virtuelle Maschine ohne 3D-Beschleunigung"));
+#else
       box.setInformativeText(
           QObject::tr("Das Programm braucht OpenGL. Häufige Ursachen:\n\n"
                       "• Start über Remotedesktop — dort steht meist kein OpenGL bereit\n"
                       "• Grafiktreiber veraltet oder nur der Windows-Standardtreiber aktiv\n"
                       "• virtuelle Maschine ohne Grafikdurchreichung"));
+#endif
       box.setDetailedText(why);
       box.exec();
     }
@@ -1634,7 +1719,15 @@ int main(int argc, char** argv)
   const int rc = app.exec();
   if (g_restart) {
     trace("restarting for the new game data source");
+#ifdef Q_OS_LINUX
+    QProcess::startDetached(linuxplatform::programFile(), QStringList());
+#else
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+#endif
   }
+#ifdef Q_OS_LINUX
+  if (g_scripted && g_scriptFailed && rc == 0)
+    return 1;
+#endif
   return rc;
 }

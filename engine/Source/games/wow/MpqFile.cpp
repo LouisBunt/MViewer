@@ -118,7 +118,7 @@ bool wow::MpqFile::doPostCloseOperation()
   {
     void * saved = m_handle;
     m_handle = 0;
-    return SFileCloseFile(saved) != FALSE;
+    return SFileCloseFile(saved) != false;
   }
   return true;
 }
