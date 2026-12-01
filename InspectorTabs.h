@@ -85,15 +85,11 @@ public:
   // visible, so a model loaded after this tab was built still lists its own clips.
   void refreshClips();
 
+signals:
+  // "Zum Tab „Druck“": the print section moved to a tab of its own; main() switches to it.
+  void printTabRequested();
+
 private:
-  // The 3D-print section's button: sets format (STL) and options itself, the way "Als FBX
-  // exportieren" on the character tab does, and shows the exporter's measured report.
-  void exportForPrint();
-
-  // Index into ExportController::formats() of the STL exporter, or -1 when the plugin is
-  // not there -- then the print button says so instead of failing on click.
-  int stlFormatIndex() const;
-
   ExportController* exporters_ = nullptr;
   GLHost* canvas_ = nullptr;
   QComboBox* format_ = nullptr;
@@ -104,9 +100,6 @@ private:
   QListWidget* clipList_ = nullptr;
   QLabel* clipHint_ = nullptr;
   QLabel* status_ = nullptr;
-  QSpinBox* printHeight_ = nullptr;
-  QLabel* printHint_ = nullptr;
-  QLabel* printStatus_ = nullptr;
 };
 
 #endif

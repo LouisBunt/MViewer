@@ -109,6 +109,10 @@ hashes only with `CASC_STRICT_DATA_CHECK`, while a single-frame file has none.
   response did not come in completely (closed or reset by the server, timed out, or the
   response could not be stored) is closed and taken out of the socket cache, so that the next
   request connects anew. A failed allocation of the response buffer now sets an error.
+- `common/Sockets.cpp`, `CASC_SOCKET::ReadResponse`: a response that states no
+  `Content-Length` is cut off at `CASC_MAX_ONLINE_FILE_SIZE` (1 GiB) with
+  `ERROR_NOT_ENOUGH_MEMORY`. The size check after the header saw only responses that state
+  their length; one without it grew the buffer for as long as the sender kept sending (2.0).
 - `common/Sockets.cpp`, `CASC_SOCKET::Delete`: closes only a valid socket, and frees the
   address list, which leaked before.
 - `common/FileStream.cpp`, `BaseHttp_Open`: a failed connection sets
@@ -141,6 +145,16 @@ hashes only with `CASC_STRICT_DATA_CHECK`, while a single-frame file has none.
   computing an end pointer 64 KB past the string, and `AppendEKey` zero-initializes its
   buffer. The behaviour is unchanged. GCC 13 at -O2 reported both (`-Warray-bounds`,
   `-Wmaybe-uninitialized`) once the download code above was inlined differently.
+
+## 7. Local installations that cannot be written to (outside Windows)
+
+Not part of the online mode: this one is for the Linux build, where a WoW folder often lies on
+a read-only mount or belongs to another user.
+
+- `CascFiles.cpp`, `CheckCascBuildFileExact`: the search for `.build.info` opens the file only
+  to see that it exists. Outside Windows (`#ifndef CASCLIB_PLATFORM_WINDOWS`) it is opened with
+  `STREAM_FLAG_READ_ONLY | STREAM_FLAG_WRITE_SHARE` instead of flags 0, which asked for write
+  access and made such an installation look like none at all. The Windows call is unchanged.
 
 ## Error codes an online read or open can end with
 

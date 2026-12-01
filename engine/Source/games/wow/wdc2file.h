@@ -1,6 +1,8 @@
 #ifndef WDC2FILE_H
 #define WDC2FILE_H
 
+#include <cstdint>
+
 #include <QString>
 
 #include "types.h"
@@ -119,8 +121,18 @@ private:
   void readWDBC2Header();
 
   bool readFieldValue(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, unsigned int & result) const;
+  bool readFieldValue64(unsigned int recordIndex, unsigned int fieldIndex, uint arrayIndex, uint arraySize, std::uint64_t & result) const;
   uint32 readBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
   int32 readSignedBitpackedValue(field_storage_info info, unsigned char * recordOffset) const;
+
+  // How many bytes there are to read at a record: up to the end of the file. 0 for a record
+  // that does not lie in it.
+  size_t recordBytes(unsigned int recordIndex) const;
+  // A field's block in the pallet data and how many bytes of it there are. Null if the field
+  // has none.
+  const unsigned char * palletBlock(unsigned int fieldIndex, size_t & bytes) const;
+  // The entry a record has in a field's common data. False if it has none.
+  bool commonValue(unsigned int recordIndex, unsigned int fieldIndex, std::uint32_t & value) const;
 
   header m_header;
   std::vector<field_storage_info> m_fieldStorageInfo;

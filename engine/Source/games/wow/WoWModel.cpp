@@ -10,6 +10,7 @@
 #include "Attachment.h"
 #include "CASCFile.h"
 #include "ClientProfile.h" // core::StorageType (skip legacy-format particle/ribbon emitters)
+#include "FileBounds.h"
 #include "Game.h"
 #include "GlobalSettings.h"
 #include "ModelColor.h"
@@ -156,6 +157,12 @@ gamefile(file)
   showParticles = false;
   showTexture = true;
   mirrored_ = false;
+#ifndef _WIN32
+  // Nothing ever sets this one, and what a fresh block of heap holds differs from one C
+  // library to the next: the same build drew a weapon on the character's back on Ubuntu and
+  // in its hand on Arch. In the hand is what the item code does for false.
+  bSheathe = false;
+#endif
 
   charModelDetails.Reset();
 
@@ -343,10 +350,20 @@ bool WoWModel::isAnimated()
     {
       if (ov_it->weights[b]>0)
       {
-        ModelBoneDef &bb = bo[ov_it->bones[b]];
-        if (bb.translation.type || bb.rotation.type || bb.scaling.type || (bb.flags & MODELBONE_BILLBOARD))
+        // This runs before initAnimated has looked at the bone table, and reads the bone a
+        // vertex names straight out of the file. Held against the file, not against nBones:
+        // a model with a skeleton file has no bone table of its own, and its vertices then
+        // point into the start of the model, which is what this read has always seen.
+        if (!inRange(header.ofsBones, uint64_t(ov_it->bones[b]) + 1, sizeof(ModelBoneDef), gamefile->getSize()))
         {
-          if (bb.flags & MODELBONE_BILLBOARD)
+          LOG_ERROR << "Unable to load the Model \"" << modelname.c_str() << "\", appears to be corrupted: bones outside the file.";
+          ok = false;
+          return false;
+        }
+        ModelBoneDef &bb = bo[ov_it->bones[b]];
+        if (bb.translation.type || bb.rotation.type || bb.scaling.type || (bb.flags & MODELBONE_BILLBOARD_ANY))
+        {
+          if (bb.flags & MODELBONE_BILLBOARD_ANY)
           {
             // if we have billboarding, the model will need per-instance animation
             ind = true;
@@ -438,6 +455,15 @@ void WoWModel::initCommon()
     return;
   }
 
+  // The size check above measured the whole file; from here on the header is read out of the
+  // MD21 chunk, which can be shorter than a header when it is the last chunk of a broken file.
+  if (!inRange(0, 1, sizeof(ModelHeader), gamefile->getSize()))
+  {
+    LOG_ERROR << "Unable to load model:" << gamefile->fullname() << ", appears to be corrupted.";
+    gamefile->close();
+    return;
+  }
+
   setItemName(gamefile->fullname());
 
   initRaceInfos();
@@ -455,7 +481,7 @@ void WoWModel::initCommon()
   if (getenv("WMV_DUMP_ANIMCOUNT"))
     LOG_INFO << "ANIMCOUNT nAnimations" << header.nAnimations << "nGlobalSequences" << header.nGlobalSequences
              << "nColors" << header.nColors << "nTransparency" << header.nTransparency
-             << "nTexAnims" << header.nTexAnims << "(MAX_ANIMATED=500)";
+             << "nTexAnims" << header.nTexAnims;
 
   // displayHeader(header);
 
@@ -490,6 +516,20 @@ void WoWModel::initCommon()
     return;
   }
 
+  // Every table below is found through a count and an offset the file states itself. Each
+  // pair is held against the size of the file (or the chunk) it points into, right before
+  // it is read: one that does not fit ends the load. Nothing is shortened to make it fit.
+  auto corrupted = [&](const char * table, GameFile * alsoOpen = nullptr, GameFile * alsoOpen2 = nullptr)
+  {
+    LOG_ERROR << "Unable to load the Model \"" << tempname << "\", appears to be corrupted:" << table << "outside the file.";
+    ok = false;
+    if (alsoOpen)
+      alsoOpen->close();
+    if (alsoOpen2)
+      alsoOpen2->close();
+    gamefile->close();
+  };
+
   // init race info
 
 
@@ -499,15 +539,20 @@ void WoWModel::initCommon()
     gamefile->read(&skelFileID, sizeof(skelFileID));
     GameFile * skelFile = GAMEDIRECTORY.getFile(skelFileID);
 
-    if (skelFile->open())
+    // getFile() answers null for an id of 0 and for a file the game data does not have.
+    if (skelFile && skelFile->open())
     {
       if (skelFile->setChunk("SKS1"))
       {
         SKS1 sks1;
+        if (!inRange(0, 1, sizeof(SKS1), skelFile->getSize()))
+          return corrupted("skeleton sequence header", skelFile);
         memcpy(&sks1, skelFile->getBuffer(), sizeof(SKS1));
 
         if (sks1.nGlobalSequences > 0)
         {
+          if (!inRange(sks1.ofsGlobalSequences, sks1.nGlobalSequences, sizeof(uint32), skelFile->getSize()))
+            return corrupted("skeleton global sequences", skelFile);
           // vector.assign() isn't working:
           // globalSequences.assign(skelFile->getBuffer() + sks1.ofsGlobalSequences, skelFile->getBuffer() + sks1.ofsGlobalSequences + sks1.nGlobalSequences);
           uint32 * buffer = new uint32[sks1.nGlobalSequences];
@@ -520,6 +565,8 @@ void WoWModel::initCommon()
         if (skelFile->setChunk("SKPD"))
         {
           SKPD skpd;
+          if (!inRange(0, 1, sizeof(SKPD), skelFile->getSize()))
+            return corrupted("skeleton parent", skelFile);
           memcpy(&skpd, skelFile->getBuffer(), sizeof(SKPD));
 
           GameFile * parentFile = GAMEDIRECTORY.getFile(skpd.parentFileId);
@@ -527,10 +574,14 @@ void WoWModel::initCommon()
           if (parentFile && parentFile->open() && parentFile->setChunk("SKS1"))
           {
             SKS1 Sks1;
+            if (!inRange(0, 1, sizeof(SKS1), parentFile->getSize()))
+              return corrupted("parent skeleton sequence header", parentFile, skelFile);
             memcpy(&Sks1, parentFile->getBuffer(), sizeof(SKS1));
 
             if (Sks1.nGlobalSequences > 0)
             {
+              if (!inRange(Sks1.ofsGlobalSequences, Sks1.nGlobalSequences, sizeof(uint32), parentFile->getSize()))
+                return corrupted("parent skeleton global sequences", parentFile, skelFile);
               uint32 * buffer = new uint32[Sks1.nGlobalSequences];
               memcpy(buffer, parentFile->getBuffer() + Sks1.ofsGlobalSequences, sizeof(uint32)*Sks1.nGlobalSequences);
               for (uint i = 0; i < Sks1.nGlobalSequences; i++)
@@ -548,6 +599,8 @@ void WoWModel::initCommon()
   }
   else if (header.nGlobalSequences)
   {
+    if (!inRange(header.ofsGlobalSequences, header.nGlobalSequences, sizeof(uint32), gamefile->getSize()))
+      return corrupted("global sequences");
     // vector.assign() isn't working:
     // globalSequences.assign(gamefile->getBuffer() + header.ofsGlobalSequences, gamefile->getBuffer() + header.ofsGlobalSequences + header.nGlobalSequences);
     uint32 * buffer = new uint32[header.nGlobalSequences];
@@ -562,6 +615,10 @@ void WoWModel::initCommon()
     
     if (header.nViews > 0)
     { 
+      // read() stops at the end of the chunk, the loop would not: it would add an entry per
+      // claimed view all the same.
+      if (!inRange(0, header.nViews, sizeof(uint32), gamefile->getSize()))
+        return corrupted("skin file ids");
       for (uint i = 0; i < header.nViews; i++)
       {
         gamefile->read(&skinfile, sizeof(skinfile));
@@ -582,6 +639,8 @@ void WoWModel::initCommon()
   showModel = true;
   alpha_ = 1.0f;
 
+  if (!inRange(header.ofsVertices, header.nVertices, sizeof(ModelVertex), gamefile->getSize()))
+    return corrupted("vertices");
   ModelVertex * buffer = new ModelVertex[header.nVertices];
   memcpy(buffer, gamefile->getBuffer() + header.ofsVertices, sizeof(ModelVertex)*header.nVertices);
   rawVertices.assign(buffer, buffer + header.nVertices);
@@ -613,6 +672,8 @@ void WoWModel::initCommon()
   // bounds
   if (header.nBoundingVertices > 0)
   {
+    if (!inRange(header.ofsBoundingVertices, header.nBoundingVertices, sizeof(glm::vec3), gamefile->getSize()))
+      return corrupted("bounding vertices");
     glm::vec3 * Buffer = new glm::vec3[header.nBoundingVertices];
     memcpy(Buffer, gamefile->getBuffer() + header.ofsBoundingVertices, sizeof(glm::vec3)*header.nBoundingVertices);
     bounds.assign(Buffer, Buffer + header.nBoundingVertices);
@@ -621,6 +682,8 @@ void WoWModel::initCommon()
 
   if (header.nBoundingTriangles > 0)
   {
+    if (!inRange(header.ofsBoundingTriangles, header.nBoundingTriangles, sizeof(uint16), gamefile->getSize()))
+      return corrupted("bounding triangles");
     uint16 * Buffer = new uint16[header.nBoundingTriangles];
     memcpy(Buffer, gamefile->getBuffer() + header.ofsBoundingTriangles, sizeof(uint16)*header.nBoundingTriangles);
     boundTris.assign(Buffer, Buffer + header.nBoundingTriangles);
@@ -631,6 +694,9 @@ void WoWModel::initCommon()
   ModelTextureDef *texdef = (ModelTextureDef*)(gamefile->getBuffer() + header.ofsTextures);
   if (header.nTextures)
   {
+    // As many definitions as the loop below reads: it stops at TEXTURE_MAX.
+    if (!inRange(header.ofsTextures, (std::min)(header.nTextures, (uint32)TEXTURE_MAX), sizeof(ModelTextureDef), gamefile->getSize()))
+      return corrupted("textures");
     textures.resize(TEXTURE_MAX, ModelRenderPass::INVALID_TEX);
 
     std::vector<TXID> txids;
@@ -692,6 +758,11 @@ void WoWModel::initCommon()
         }
         else
         {
+          // The name is read up to its first zero byte: it has to begin inside the file
+          // and end there too.
+          if (!inRange(texdef[I].nameOfs, 1, 1, gamefile->getSize())
+              || !memchr(gamefile->getBuffer() + texdef[I].nameOfs, 0, gamefile->getSize() - texdef[I].nameOfs))
+            return corrupted("texture name");
           QString texname((char*)(gamefile->getBuffer() + texdef[I].nameOfs));
           Tex = GAMEDIRECTORY.getFile(texname);
         }
@@ -728,12 +799,18 @@ void WoWModel::initCommon()
     gamefile->read(&skelFileID, sizeof(skelFileID));
     GameFile * skelFile = GAMEDIRECTORY.getFile(skelFileID);
 
-    if (skelFile->open())
+    if (skelFile && skelFile->open()) // null as above
     {
       if (skelFile->setChunk("SKA1"))
       {
         SKA1 ska1;
+        if (!inRange(0, 1, sizeof(SKA1), skelFile->getSize()))
+          return corrupted("skeleton attachment header", skelFile);
         memcpy(&ska1, skelFile->getBuffer(), sizeof(SKA1));
+        // The lookup is read up to ATT_MAX entries and no further.
+        if (!inRange(ska1.ofsAttachments, ska1.nAttachments, sizeof(ModelAttachmentDef), skelFile->getSize())
+            || !inRange(ska1.ofsAttachLookup, (std::min)(ska1.nAttachLookup, (uint32)ATT_MAX), sizeof(int16), skelFile->getSize()))
+          return corrupted("skeleton attachments", skelFile);
         header.nAttachments = ska1.nAttachments;
         ModelAttachmentDef *attachments = (ModelAttachmentDef*)(skelFile->getBuffer() + ska1.ofsAttachments);
         for (size_t I = 0; I < ska1.nAttachments; I++)
@@ -767,6 +844,8 @@ void WoWModel::initCommon()
     // attachments
     if (header.nAttachments)
     {
+      if (!inRange(header.ofsAttachments, header.nAttachments, sizeof(ModelAttachmentDef), gamefile->getSize()))
+        return corrupted("attachments");
       ModelAttachmentDef *attachments = (ModelAttachmentDef*)(gamefile->getBuffer() + header.ofsAttachments);
       for (size_t I = 0; I < header.nAttachments; I++)
       {
@@ -779,6 +858,9 @@ void WoWModel::initCommon()
 
     if (header.nAttachLookup)
     {
+      // Read up to ATT_MAX entries and no further.
+      if (!inRange(header.ofsAttachLookup, (std::min)(header.nAttachLookup, (uint32)ATT_MAX), sizeof(int16), gamefile->getSize()))
+        return corrupted("attachment lookup");
       int16 *p = (int16*)(gamefile->getBuffer() + header.ofsAttachLookup);
       if (header.nAttachLookup > ATT_MAX)
         LOG_ERROR << "Model AttachLookup" << header.nAttachLookup << "over" << ATT_MAX;
@@ -795,6 +877,8 @@ void WoWModel::initCommon()
   // init colors
   if (header.nColors)
   {
+    if (!inRange(header.ofsColors, header.nColors, sizeof(ModelColorDef), gamefile->getSize()))
+      return corrupted("colors");
     colors.resize(header.nColors);
     ModelColorDef *colorDefs = (ModelColorDef*)(gamefile->getBuffer() + header.ofsColors);
     for (uint I = 0; I < colors.size(); I++)
@@ -804,6 +888,8 @@ void WoWModel::initCommon()
   // init transparency
   if (header.nTransparency)
   {
+    if (!inRange(header.ofsTransparency, header.nTransparency, sizeof(ModelTransDef), gamefile->getSize()))
+      return corrupted("transparency");
     transparency.resize(header.nTransparency);
     ModelTransDef *trDefs = (ModelTransDef*)(gamefile->getBuffer() + header.ofsTransparency);
     for (uint I = 0; I < header.nTransparency; I++)
@@ -818,11 +904,21 @@ void WoWModel::initCommon()
     // int viewLOD = 0; // sets LOD to worst
     // int viewLOD = header.nViews - 1; // sets LOD to best
     setLOD(0); // Set the default Level of Detail to the best possible.
+    if (!ok) // the skin points outside the model's own tables, see setLOD
+    {
+      gamefile->close();
+      return;
+    }
   }
 
   // proceed with specialized init depending on model "type"
 
   animated = isAnimated() || forceAnim;  // isAnimated will set animGeometry
+  if (!ok) // a vertex names a bone outside the file, see isAnimated
+  {
+    gamefile->close();
+    return;
+  }
 
   if (animated)
     initAnimated();
@@ -946,14 +1042,40 @@ std::vector<AFID> WoWModel::readAFIDSFromFile(GameFile * f)
   return afids;
 }
 
-void WoWModel::readAnimsFromFile(GameFile * f, std::vector<AFID> & afids, modelAnimData & data, uint32 nAnimations, uint32 ofsAnimation, uint32 nAnimationLookup, uint32 ofsAnimationLookup)
+void WoWModel::readAnimsFromFile(GameFile * f, std::vector<AFID> & afids, modelAnimData & data, uint32 nAnimations, uint32 ofsAnimation, uint32 nAnimationLookup, uint32 ofsAnimationLookup, const char * animChunk)
 {
+  // Sequences left without keys, reported once: item models often copy a character's whole
+  // sequence table without shipping its .anim files, and a line per sequence buried the log.
+  uint unreadable = 0;
+  int firstUnreadable = -1;
+
+  // Both tables are read from the chunk the caller has set (or from the whole of a file
+  // without chunks). A table outside it leaves the model without sequences and marked broken.
+  if (!inRange(ofsAnimation, nAnimations, sizeof(ModelAnimation), f->getSize())
+      || !inRange(ofsAnimationLookup, nAnimationLookup, sizeof(int16), f->getSize()))
+  {
+    LOG_ERROR << "Unable to load the Model \"" << modelname.c_str() << "\", appears to be corrupted: sequences outside the file" << f->fullname();
+    ok = false;
+    return;
+  }
+
   for (uint i = 0; i < nAnimations; i++)
   {
     ModelAnimation a;
     memcpy(&a, f->getBuffer() + ofsAnimation + i*sizeof(ModelAnimation), sizeof(ModelAnimation));
 
     anims.push_back(a);
+
+    // Keys in the model, or an alias that borrows another sequence's: no .anim file to find.
+    if (a.flags & (ANIMATION_KEYS_IN_MODEL | ANIMATION_ALIAS))
+      continue;
+
+    // Every other sequence keeps its keys in its .anim file and nowhere else -- its track
+    // headers hold offsets into that file. Until the file is found, the sequence is marked as
+    // having no keys at all: when it was missing (not in the install, not yet in the online
+    // cache, no AFID entry), those offsets used to be read against the model instead, and the
+    // garbage they found sent the bones, and everything attached to them, off to infinity.
+    data.animfiles[i] = 0;
 
     GameFile * Anim = 0;
 
@@ -976,18 +1098,36 @@ void WoWModel::readAnimsFromFile(GameFile * f, std::vector<AFID> & afids, modelA
       Anim = GAMEDIRECTORY.getFile(tempname);
     }
 
-    if (Anim && Anim->open())
+    if (!Anim || !Anim->open())
     {
-      Anim->setChunk("AFSB"); // try to set chunk if it exist, no effect if there is no AFSB chunk present
-      {     
-        auto animIt = data.animfiles.find(anims[i].animID);
-        if (animIt != data.animfiles.end())
-          LOG_INFO << "WARNING - replacing" << data.animfiles[anims[i].animID].first->fullname() << "by" << Anim->fullname();
-      }
-      
-      data.animfiles[anims[i].animID] = std::make_pair(Anim, f);
+      if (unreadable++ == 0)
+        firstUnreadable = (int)i;
+      continue;
     }
+
+    // A chunked .anim file (Legion on) keeps the keys for bones in the model under AFM2 and
+    // for bones in a skeleton under AFSB. A file with one chunk is already positioned on it;
+    // one with several is not, and was read from its start -- the 8-byte chunk header off,
+    // every key garbage. A chunked file without the chunk these bones need holds nothing for
+    // them.
+    if (Anim->isChunked() && !Anim->setChunk(animChunk))
+    {
+      LOG_WARNING << "Animation file" << Anim->fullname() << "has no" << animChunk << "chunk";
+      Anim->close();
+      if (unreadable++ == 0)
+        firstUnreadable = (int)i;
+      continue;
+    }
+
+    // By sequence index: see modelAnimData. Keyed by animation id, the variations of one
+    // animation overwrote each other's files.
+    data.animfiles[i] = Anim;
   }
+
+  if (unreadable)
+    LOG_WARNING << modelname.c_str() << ":" << unreadable << "of" << nAnimations
+                << "sequences keep their keys in .anim files that could not be read -- they will"
+                << "not move (first: sequence" << firstUnreadable << ")";
 
   // Index at ofsAnimations which represents the animation in AnimationData.dbc. -1 if none.
   if (nAnimationLookup > 0)
@@ -1009,13 +1149,30 @@ void WoWModel::initAnimated()
   modelAnimData data;
   data.globalSequences = globalSequences;
 
+  // The tables read here are checked like the ones in initCommon: against the file or chunk
+  // they point into, right before use, and a table outside it ends the load.
+  auto corrupted = [&](const char * table, GameFile * alsoOpen = nullptr, GameFile * alsoOpen2 = nullptr)
+  {
+    LOG_ERROR << "Unable to load the Model \"" << modelname.c_str() << "\", appears to be corrupted:" << table << "outside the file.";
+    ok = false;
+    if (alsoOpen)
+      alsoOpen->close();
+    if (alsoOpen2)
+      alsoOpen2->close();
+    for (auto it : data.animfiles)
+    {
+      if (it.second != 0)
+        it.second->close();
+    }
+  };
+
   if (gamefile->isChunked() && gamefile->setChunk("SKID"))
   {
     uint32 skelFileID;
     gamefile->read(&skelFileID, sizeof(skelFileID));
     GameFile * skelFile = GAMEDIRECTORY.getFile(skelFileID);
 
-    if (skelFile->open())
+    if (skelFile && skelFile->open()) // null for an id of 0 or a file the game data does not have
     {
       // skelFile->dumpStructure();
       std::vector<AFID> afids = readAFIDSFromFile(skelFile);
@@ -1087,7 +1244,13 @@ void WoWModel::initAnimated()
                     << "\n  -> using PARENT for anims and bones; child data discarded\n";
               }
 
-              readAnimsFromFile(parentFile, afids, data, Sks1.nAnimations, Sks1.ofsAnimations, Sks1.nAnimationLookup, Sks1.ofsAnimationLookup);
+              readAnimsFromFile(parentFile, afids, data, Sks1.nAnimations, Sks1.ofsAnimations, Sks1.nAnimationLookup, Sks1.ofsAnimationLookup, "AFSB");
+              if (!ok) // the sequence tables lie outside the file: no AnimManager for a model without sequences
+              {
+                parentFile->close();
+                skelFile->close();
+                return;
+              }
             }
 
             parentFile->close();
@@ -1109,7 +1272,12 @@ void WoWModel::initAnimated()
                 << " instead of inheriting the parent's\n";
           }
 
-          readAnimsFromFile(skelFile, afids, data, sks1.nAnimations, sks1.ofsAnimations, sks1.nAnimationLookup, sks1.ofsAnimationLookup);
+          readAnimsFromFile(skelFile, afids, data, sks1.nAnimations, sks1.ofsAnimations, sks1.nAnimationLookup, sks1.ofsAnimationLookup, "AFSB");
+          if (!ok) // as above
+          {
+            skelFile->close();
+            return;
+          }
         }
 
         animManager = new AnimManager(*this);
@@ -1127,13 +1295,16 @@ void WoWModel::initAnimated()
           }
 
           SKB1 skb1;
+          if (!inRange(0, 1, sizeof(SKB1), fileToUse->getSize()))
+            return corrupted("skeleton bone header", fileToUse, skelFile);
           fileToUse->read(&skb1, sizeof(skb1));
           memcpy(&skb1, fileToUse->getBuffer(), sizeof(SKB1));
+          // The key bone lookup is copied up to BONE_MAX entries and no further.
+          if (!inRange(skb1.ofsBones, skb1.nBones, sizeof(ModelBoneDef), fileToUse->getSize())
+              || !inRange(skb1.ofsKeyBoneLookup, (std::min)(skb1.nKeyBoneLookup, (uint32)BONE_MAX), sizeof(int16), fileToUse->getSize()))
+            return corrupted("skeleton bones", fileToUse, skelFile);
           bones.resize(skb1.nBones);
           ModelBoneDef *mb = (ModelBoneDef*)(fileToUse->getBuffer() + skb1.ofsBones);
-
-          for (uint i = 0; i < anims.size(); i++)
-            data.animIndexToAnimId[i] = anims[i].animID;
 
           for (size_t i = 0; i < skb1.nBones; i++)
             bones[i].initV3(*fileToUse, mb[i], data);
@@ -1151,7 +1322,24 @@ void WoWModel::initAnimated()
           fileToUse->close();
         }
       }
+      else
+      {
+        // A skeleton without its sequence chunk leaves this model without an AnimManager,
+        // and the first frame drawn asks it for the time. The chunk is also what is missing
+        // when CASCFile gave up on the file's chunk list before it got there.
+        return corrupted("skeleton sequences", skelFile);
+      }
       skelFile->close();
+    }
+    else
+    {
+      // Nothing is corrupted here, the skeleton is just not to be had: named wrongly by the
+      // model, or missing from the game data. Sequences and bones all live in it, so the
+      // model is given up for the reason above -- without an AnimManager the first frame
+      // drawn ends the program.
+      LOG_ERROR << "Unable to load the Model \"" << modelname.c_str() << "\": its skeleton file" << skelFileID << "cannot be opened.";
+      ok = false;
+      return;
     }
     gamefile->setChunk("MD21", false);
   }
@@ -1165,16 +1353,19 @@ void WoWModel::initAnimated()
       gamefile->setChunk("MD21", false);
     }
 
-    readAnimsFromFile(gamefile, afids, data, header.nAnimations, header.ofsAnimations, header.nAnimationLookup, header.ofsAnimationLookup);
+    readAnimsFromFile(gamefile, afids, data, header.nAnimations, header.ofsAnimations, header.nAnimationLookup, header.ofsAnimationLookup, "AFM2");
+    if (!ok) // as above
+      return;
 
     animManager = new AnimManager(*this);
 
     // init bones...
+    // The key bone lookup is copied up to BONE_MAX entries and no further.
+    if (!inRange(header.ofsBones, header.nBones, sizeof(ModelBoneDef), gamefile->getSize())
+        || !inRange(header.ofsKeyBoneLookup, (std::min)(header.nKeyBoneLookup, (uint32)BONE_MAX), sizeof(int16), gamefile->getSize()))
+      return corrupted("bones");
     bones.resize(header.nBones);
     ModelBoneDef *mb = (ModelBoneDef*)(gamefile->getBuffer() + header.ofsBones);
-
-    for (uint i = 0; i < anims.size(); i++)
-      data.animIndexToAnimId[i] = anims[i].animID;
 
     for (uint i = 0; i < bones.size(); i++)
       bones[i].initV3(*gamefile, mb[i], data);
@@ -1223,8 +1414,8 @@ void WoWModel::initAnimated()
   // free MPQFile
   for (auto it : data.animfiles)
   {
-    if (it.second.first != 0)
-      it.second.first->close();
+    if (it.second != 0)
+      it.second->close();
   }
 
   const size_t size = (origVertices.size() * sizeof(float));
@@ -1261,6 +1452,8 @@ void WoWModel::initAnimated()
 
   if (header.nTexAnims > 0)
   {
+    if (!inRange(header.ofsTexAnims, header.nTexAnims, sizeof(ModelTexAnimDef), gamefile->getSize()))
+      return corrupted("texture animations");
     texAnims.resize(header.nTexAnims);
     ModelTexAnimDef *ta = (ModelTexAnimDef*)(gamefile->getBuffer() + header.ofsTexAnims);
                                                                  
@@ -1270,6 +1463,8 @@ void WoWModel::initAnimated()
 
   if (header.nEvents)
   {
+    if (!inRange(header.ofsEvents, header.nEvents, sizeof(ModelEventDef), gamefile->getSize()))
+      return corrupted("events");
     ModelEventDef *edefs = (ModelEventDef *)(gamefile->getBuffer() + header.ofsEvents);
     events.resize(header.nEvents);
     for (uint i = 0; i < events.size(); i++)
@@ -1286,6 +1481,8 @@ void WoWModel::initAnimated()
   // particle systems
   if (header.nParticleEmitters && !legacyMpqModel)
   {
+    if (!inRange(header.ofsParticleEmitters, header.nParticleEmitters, sizeof(M2ParticleDef), gamefile->getSize()))
+      return corrupted("particle emitters");
     M2ParticleDef *pdefs = (M2ParticleDef *)(gamefile->getBuffer() + header.ofsParticleEmitters);
     M2ParticleDef *pdef;
     particleSystems.resize(header.nParticleEmitters);
@@ -1306,6 +1503,8 @@ void WoWModel::initAnimated()
   // ribbons (same legacy-format caveat as particle emitters above)
   if (header.nRibbonEmitters && !legacyMpqModel)
   {
+    if (!inRange(header.ofsRibbonEmitters, header.nRibbonEmitters, sizeof(ModelRibbonEmitterDef), gamefile->getSize()))
+      return corrupted("ribbon emitters");
     ModelRibbonEmitterDef *rdefs = (ModelRibbonEmitterDef *)(gamefile->getBuffer() + header.ofsRibbonEmitters);
     ribbons.resize(header.nRibbonEmitters);
     for (uint i = 0; i < ribbons.size(); i++)
@@ -1320,6 +1519,8 @@ void WoWModel::initAnimated()
   {
     if (header.version[0] <= 9)
     {
+      if (!inRange(header.ofsCameras, header.nCameras, sizeof(ModelCameraDef), gamefile->getSize()))
+        return corrupted("cameras");
       ModelCameraDef *camDefs = (ModelCameraDef*)(gamefile->getBuffer() + header.ofsCameras);
       for (size_t i = 0; i < header.nCameras; i++)
       {
@@ -1330,6 +1531,8 @@ void WoWModel::initAnimated()
     }
     else if (header.version[0] <= 16)
     {
+      if (!inRange(header.ofsCameras, header.nCameras, sizeof(ModelCameraDefV10), gamefile->getSize()))
+        return corrupted("cameras");
       ModelCameraDefV10 *camDefs = (ModelCameraDefV10*)(gamefile->getBuffer() + header.ofsCameras);
       for (size_t i = 0; i < header.nCameras; i++)
       {
@@ -1347,6 +1550,8 @@ void WoWModel::initAnimated()
   // init lights
   if (header.nLights)
   {
+    if (!inRange(header.ofsLights, header.nLights, sizeof(ModelLightDef), gamefile->getSize()))
+      return corrupted("lights");
     lights.resize(header.nLights);
     ModelLightDef *lDefs = (ModelLightDef*)(gamefile->getBuffer() + header.ofsLights);
     for (uint i = 0; i < lights.size(); i++)
@@ -1555,7 +1760,10 @@ void WoWModel::setLOD(int index)
 
   if (gamefile->isChunked())
   {
-    int numSkinFiles = sizeof(skinFileIDs);
+    // The number of ids read from the SFID chunk. This was sizeof(skinFileIDs), the size of
+    // the vector object and never zero, so a chunked model without a (whole) SFID chunk got
+    // past the check below and read the first entry of an empty list.
+    int numSkinFiles = (int)skinFileIDs.size();
     if (!numSkinFiles)
     {
       LOG_ERROR << "Attempt to set view level when no .skin files exist.";
@@ -1607,6 +1815,15 @@ void WoWModel::setLOD(int index)
     return;
   }
 
+  // The header itself, then the four tables it names, have to lie inside the .skin file
+  // before any of them is read.
+  if (!inRange(0, 1, sizeof(ModelView), g->getSize()))
+  {
+    LOG_ERROR << "Unable to load .skin file:" << g->fullname() << ", ID:" << g->fileDataId() << ", appears to be corrupted.";
+    g->close();
+    return;
+  }
+
   ModelView *view = (ModelView*)(g->getBuffer());
 
   if (view->id[0] != 'S' || view->id[1] != 'K' || view->id[2] != 'I' || view->id[3] != 'N')
@@ -1619,6 +1836,55 @@ void WoWModel::setLOD(int index)
   // Indices,  Triangles
   uint16 *indexLookup = (uint16*)(g->getBuffer() + view->ofsIndex);
   uint16 *triangles = (uint16*)(g->getBuffer() + view->ofsTris);
+
+  bool skinFits = inRange(view->ofsIndex, view->nIndex, sizeof(uint16), g->getSize())
+               && inRange(view->ofsTris, view->nTris, sizeof(uint16), g->getSize())
+               && inRange(view->ofsSub, view->nSub, sizeof(ModelGeoset), g->getSize())
+               && inRange(view->ofsTex, view->nTex, sizeof(ModelTexUnit), g->getSize());
+  // Each triangle corner is an index into the lookup just checked.
+  for (size_t i = 0; skinFits && i < view->nTris; i++)
+    skinFits = (triangles[i] < view->nIndex);
+  if (!skinFits)
+  {
+    LOG_ERROR << "Unable to load .skin file:" << g->fullname() << ", ID:" << g->fileDataId() << ", appears to be corrupted.";
+    g->close();
+    return;
+  }
+
+  // The texture units of the skin are indices into five lookup tables of the model itself,
+  // read through the pointers set up below. Unlike a broken skin, which leaves the model
+  // loaded without geometry, a model whose own tables are not inside it is given up:
+  // initCommon returns when ok is false.
+  const uint64_t modelSize = gamefile->getSize();
+  auto modelCorrupted = [&](const char * table)
+  {
+    LOG_ERROR << "Unable to load the Model \"" << modelname.c_str() << "\", appears to be corrupted:" << table << "outside the file.";
+    ok = false;
+    g->close();
+  };
+
+  if (!inRange(header.ofsTexFlags, header.nTexFlags, sizeof(ModelRenderFlags), modelSize)
+      || !inRange(header.ofsTexLookup, header.nTexLookup, sizeof(uint16), modelSize)
+      || !inRange(header.ofsTexAnimLookup, header.nTexAnimLookup, sizeof(uint16), modelSize)
+      || !inRange(header.ofsTexUnitLookup, header.nTexUnitLookup, sizeof(int16), modelSize)
+      || !inRange(header.ofsTransparencyLookup, header.nTransparencyLookup, sizeof(int16), modelSize))
+    return modelCorrupted("texture lookup tables");
+
+  // Two of the tables are read at an index the unit states, whatever their count says, so
+  // each such read is held against the file itself. The count would be the wrong measure:
+  // current models leave the texture unit lookup empty with an offset of 0 and still have
+  // it read (the bytes come out of the model header), and a unit may name a render flag
+  // past the table's end. Both have always been read from inside the file, and still are.
+  {
+    const ModelTexUnit * units = (const ModelTexUnit*)(g->getBuffer() + view->ofsTex);
+    for (size_t j = 0; j < view->nTex; j++)
+    {
+      if (!inRange(header.ofsTexFlags, uint64_t(units[j].flagsIndex) + 1, sizeof(ModelRenderFlags), modelSize)
+          || !inRange(header.ofsTexUnitLookup, uint64_t(units[j].texunit) + 1, sizeof(int16), modelSize))
+        return modelCorrupted("render flags or texture unit of a skin entry");
+    }
+  }
+
   rawIndices.clear();
   rawIndices.resize(view->nTris);
 
@@ -1854,6 +2120,19 @@ void WoWModel::setLOD(int index)
 
     pass->tex = texLk(Tex[j].textureid + texOffset);
 
+    // The transparency entry and the texture definition read below depend on which texture
+    // of the unit was settled on above, so they are held against the file here and not
+    // with the other two before the loop. What this skin has built so far goes with it.
+    if (!inRange(header.ofsTransparencyLookup, uint64_t(Tex[j].transid) + texOffset + 1, sizeof(int16), modelSize)
+        || !inRange(header.ofsTextures, uint64_t(pass->tex) + 1, sizeof(ModelTextureDef), modelSize))
+    {
+      delete pass;
+      for (ModelRenderPass * built : rawPasses)
+        delete built;
+      rawPasses.clear();
+      return modelCorrupted("transparency or texture of a skin entry");
+    }
+
     // TODO: figure out these flags properly -_-
     ModelRenderFlags &rf = renderFlags[Tex[j].flagsIndex];
 
@@ -2076,6 +2355,11 @@ bool WoWModel::sortPasses(ModelRenderPass* mrp1, ModelRenderPass* mrp2)
   return mrp1->blendmode < mrp2->blendmode;
 }
 
+ssize_t WoWModel::dataSequence(ssize_t index) const
+{
+  return animtrack::dataSequence(anims, index);
+}
+
 void WoWModel::calcBones(ssize_t Anim, size_t time)
 {
   // Reset all bones to 'false' which means they haven't been animated yet.
@@ -2108,8 +2392,8 @@ void WoWModel::calcBones(ssize_t Anim, size_t time)
     }
     */
     // Alfred 2009.07.23 use animLookups to speedup
-    if (animLookups.size() >= ANIMATION_HANDSCLOSED && animLookups[ANIMATION_HANDSCLOSED] > 0) // closed fist
-      closeFistID = animLookups[ANIMATION_HANDSCLOSED];
+    if (animLookups.size() > ANIMATION_HANDSCLOSED && animLookups[ANIMATION_HANDSCLOSED] > 0) // closed fist
+      closeFistID = dataSequence(animLookups[ANIMATION_HANDSCLOSED]);
 
     // Animate key skeletal bones except the fingers which we do later.
     // -----
@@ -2118,7 +2402,7 @@ void WoWModel::calcBones(ssize_t Anim, size_t time)
     // if we have a "secondary animation" selected,  animate upper body using that.
     if (animManager->GetSecondaryID() > -1)
     {
-      a = animManager->GetSecondaryID();
+      a = dataSequence(animManager->GetSecondaryID());
       t = animManager->GetSecondaryFrame();
     }
     else
@@ -2137,9 +2421,9 @@ void WoWModel::calcBones(ssize_t Anim, size_t time)
     {
       // Animate the head and jaw
       if (keyBoneLookup[BONE_HEAD] > -1)
-        bones[keyBoneLookup[BONE_HEAD]].calcMatrix(bones, animManager->GetMouthID(), animManager->GetMouthFrame());
+        bones[keyBoneLookup[BONE_HEAD]].calcMatrix(bones, dataSequence(animManager->GetMouthID()), animManager->GetMouthFrame());
       if (keyBoneLookup[BONE_JAW] > -1)
-        bones[keyBoneLookup[BONE_JAW]].calcMatrix(bones, animManager->GetMouthID(), animManager->GetMouthFrame());
+        bones[keyBoneLookup[BONE_JAW]].calcMatrix(bones, dataSequence(animManager->GetMouthID()), animManager->GetMouthFrame());
     }
     else
     {
@@ -2209,7 +2493,7 @@ void WoWModel::calcBones(ssize_t Anim, size_t time)
     // if we have a "secondary animation" selected,  animate upper body using that.
     if (animManager->GetSecondaryID() > -1)
     {
-      a = animManager->GetSecondaryID();
+      a = dataSequence(animManager->GetSecondaryID());
       t = animManager->GetSecondaryFrame();
     }
     else
@@ -2228,9 +2512,9 @@ void WoWModel::calcBones(ssize_t Anim, size_t time)
     {
       // Animate the head and jaw
       if (keyBoneLookup[BONE_HEAD] > -1)
-        bones[keyBoneLookup[BONE_HEAD]].calcMatrix(bones, animManager->GetMouthID(), animManager->GetMouthFrame());
+        bones[keyBoneLookup[BONE_HEAD]].calcMatrix(bones, dataSequence(animManager->GetMouthID()), animManager->GetMouthFrame());
       if (keyBoneLookup[BONE_JAW] > -1)
-        bones[keyBoneLookup[BONE_JAW]].calcMatrix(bones, animManager->GetMouthID(), animManager->GetMouthFrame());
+        bones[keyBoneLookup[BONE_JAW]].calcMatrix(bones, dataSequence(animManager->GetMouthID()), animManager->GetMouthFrame());
     }
     else
     {
@@ -2260,8 +2544,8 @@ void WoWModel::animate(ssize_t Anim)
 {
   size_t t = 0;
 
-  ModelAnimation &a = anims[Anim];
-  int tmax = a.length;
+  // A model can be animated by its global sequences alone and have no sequence to index.
+  int tmax = (Anim >= 0 && (size_t)Anim < anims.size()) ? (int)anims[Anim].length : 0;
   if (tmax == 0)
     tmax = 1;
 
@@ -2272,6 +2556,11 @@ void WoWModel::animate(ssize_t Anim)
   }
   else
     t = animManager->GetFrame();
+
+  // An alias sequence has no keys of its own; its bones, particles and texture animations
+  // read the sequence it stands for. Read directly, every track came up empty and the model
+  // stood in its bind pose for the whole of an aliased animation.
+  Anim = dataSequence(Anim);
 
   this->animtime = t;
   this->anim = Anim;
@@ -2690,6 +2979,15 @@ bool WoWModel::isWearingARobe()
   auto * chest = getItem(CS_CHEST);
   if (chest == nullptr)
     return false;
+
+  // An NPC's chest piece has only a display, no item and so no inventory type. A robe is
+  // the chest display that brings the long skirt (its third geoset group, CG_TROUSERS).
+  if (chest->id() == -1 && chest->displayId() > 0)
+  {
+    const auto r = GAMEDATABASE.sqlQuery(
+      QString("SELECT GeoSetGroup3 FROM ItemDisplayInfo WHERE ID = %1").arg(chest->displayId()));
+    return r.valid && !r.values.empty() && r.values[0][0].toInt() > 0;
+  }
 
   const auto &item = items.getById(chest->id());
 
@@ -3502,11 +3800,18 @@ void WoWModel::refresh()
   // them via the single-slot updateTextureList below would let the last one (the glow) overwrite
   // the others (the iris), so skip type 19 here and build the layered eye texture after the loop.
   const int TEXTURE_TYPE_EYES = 19;
+  // An NPC's baked body texture replaces the whole skin composite (skin, face, underwear,
+  // its armour). The customization's own body layers would only paint the default look
+  // back over it; the equipment below is still layered on top, as the game does.
+  GameFile * npcBake = cd.npcBake() ? GAMEDIRECTORY.getFile(cd.npcBake()) : nullptr;
+  if (npcBake)
+    tex.addLayer(npcBake, LAYOUT_BASE_REGION, 0);
   for (auto t : cd.textures)
   {
     if (t.type == 1)
     {
-      tex.addLayer(GAMEDIRECTORY.getFile(t.fileId), t.region, t.layer, t.blendMode);
+      if (!npcBake)
+        tex.addLayer(GAMEDIRECTORY.getFile(t.fileId), t.region, t.layer, t.blendMode);
     }
     else if ((int)t.type != TEXTURE_TYPE_EYES)
     {
@@ -3665,6 +3970,11 @@ void WoWModel::refresh()
   // ears re-shown by the "*01"/built-in-ears rules -- ear variant 1 is geoset id 701,
   // which the "*01" default rule turns back on regardless of the helmet).
   const auto headItemId = getItemId(CS_HEAD);
+  // An NPC's helmet has no item id, only its display (WoWItem::setDisplayId).
+  int headDisplayId = 0;
+  if (WoWItem * headItem = getItem(CS_HEAD))
+    if (headItemId == -1 && headItem->displayId() > 0)
+      headDisplayId = headItem->displayId();
   // The helm's geosets should only be hidden while the helm is actually on screen. If the helm
   // has its own attached model(s) and the user has hidden them (Model Control > Render off),
   // the covered hair/ears/horns must come back. Helms with no separate model (merged/geoset-only)
@@ -3680,14 +3990,17 @@ void WoWModel::refresh()
         if (hm.second && hm.second->showModel) { helmDrawn = true; break; }
     }
   }
-  if (headItemId != -1 && cd.autoHideGeosetsForHeadItems && helmDrawn)
+  if ((headItemId != -1 || headDisplayId > 0) && cd.autoHideGeosetsForHeadItems && helmDrawn)
   {
+    const QString displayOfHelm = (headDisplayId > 0)
+      ? QString::number(headDisplayId)
+      : QString("(SELECT ItemDisplayInfoID FROM ItemAppearance WHERE ID = (SELECT ItemAppearanceID FROM "
+                "ItemModifiedAppearance WHERE ItemID = %1))").arg(headItemId);
     const auto query = QString("SELECT HideGeosetGroup FROM HelmetGeosetData WHERE HelmetGeosetData.RaceID = %1 "
-      "AND HelmetGeosetData.HelmetGeosetVisDataID = (SELECT %2 FROM ItemDisplayInfo WHERE ItemDisplayInfo.ID = "
-      "(SELECT ItemDisplayInfoID FROM ItemAppearance WHERE ID = (SELECT ItemAppearanceID FROM ItemModifiedAppearance WHERE ItemID = %3)))")
+      "AND HelmetGeosetData.HelmetGeosetVisDataID = (SELECT %2 FROM ItemDisplayInfo WHERE ItemDisplayInfo.ID = %3)")
       .arg(infos.raceID)
       .arg((infos.sexID == 0) ? "HelmetGeosetVis1" : "HelmetGeosetVis2")
-      .arg(headItemId);
+      .arg(displayOfHelm);
 
     auto helmetInfos = GAMEDATABASE.sqlQuery(query);
 

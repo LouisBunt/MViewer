@@ -12,7 +12,10 @@ und ist für dieses Programm verändert und erweitert. Von welchem Stand sie
 übernommen wurde und was sich seitdem geändert hat, steht im Quellcode unter
 engine/README.md.
 
-Stand: Version 1.5.0
+Stand: Version 2.0.0
+
+Das Linux-Paket (AppImage) bringt statt der Windows-Bibliotheken andere mit;
+die nennt THIRD-PARTY-NOTICES-LINUX.txt, das dort neben diesem Text liegt.
 
 
 1. Autodesk FBX SDK  —  libfbxsdk.dll
@@ -57,14 +60,45 @@ Quellcode:  https://download.qt.io/archive/qt/5.13/
 
 3. OpenSSL  —  libcrypto-1_1-x64.dll, libssl-1_1-x64.dll
 ------------------------------------------------------------------
-Copyright (C) The OpenSSL Project. Verwendet unter der Apache-Lizenz 2.0.
+Copyright (C) 1998-2023 The OpenSSL Project, Copyright (C) 1995-1998 Eric
+Young. OpenSSL 1.1.1 steht unter der OpenSSL-Lizenz und der ursprünglichen
+SSLeay-Lizenz (beide BSD-artig; die Apache-Lizenz 2.0 gilt erst ab OpenSSL
+3.0). Beide verlangen diese Hinweise:
+
+   This product includes software developed by the OpenSSL Project for use
+   in the OpenSSL Toolkit (http://www.openssl.org/).
+   This product includes cryptographic software written by Eric Young
+   (eay@cryptsoft.com).
 
 Wird für HTTPS-Verbindungen benötigt (Wowhead-Anprobe, Armory-Import und im
 Online-Modus die Versionsabfrage, die Startdateien und die TACT-Schlüssel). Ohne
 diese Dateien startet das Programm mit einer WoW-Installation, kann aber nichts
 aus dem Netz laden; der erste Start im Online-Modus ist dann nicht möglich.
 
-Lizenztext: https://www.openssl.org/source/license.html
+Herkunft: OpenSSL 1.1.1w (11.09.2023), für Windows x64 mit Microsoft Visual
+C++ übersetzt; so steht es in den Dateien selbst. Die beiden Dateien kamen mit
+der Engine in dieses Projekt und liegen im Quellcode unter
+engine/bin_support/openssl. Für genau diese Dateien gibt es keinen öffentlichen
+Download, mit dem man sie vergleichen könnte. Deshalb sind ihre Prüfsummen hier
+festgehalten, und installer/stage.ps1 bricht das Packen ab, wenn eine Datei
+davon abweicht:
+
+   libcrypto-1_1-x64.dll  SHA-256
+     bb8113ca69026935eba6a5752955c3f8863ba7f109218d8f1c87ae8fed2c7927
+   libssl-1_1-x64.dll     SHA-256
+     6a6c3ff2d3e46522ee3f8e83bf7bd98a17e3a5efc1731215e9a214a663da6617
+
+1.1.1w ist die letzte öffentliche Fassung der Reihe 1.1.1. Für diese Reihe
+veröffentlicht das OpenSSL-Projekt seit September 2023 keine Sicherheits-
+korrekturen mehr; Qt 5.13, auf dem das Programm unter Windows läuft, kann mit
+den neueren Reihen nicht arbeiten.
+
+Neben dem Programm liegt eine Datei openssl.cnf, die absichtlich nichts
+einstellt. Das Programm lässt OpenSSL diese Datei lesen statt einer
+Einstellungsdatei unter C:\ssl, die jedes Konto auf dem Rechner anlegen könnte.
+
+Quellcode:  https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
+Lizenztext: https://www.openssl.org/source/license-openssl-ssleay.txt
 
 
 4. StormLib und CascLib
@@ -155,6 +189,20 @@ Repository genannte Kontaktadresse.
 ------------------------------------------------------------------
 Teil dieses Projekts, ebenfalls unter GPLv3 — dieselbe Lizenz, die Blender-
 Add-ons ohnehin verlangen.
+
+
+12. dbd\*.dbd  —  Tabellendefinitionen (WoWDBDefs)
+------------------------------------------------------------------
+Herkunft: https://github.com/wowdev/WoWDBDefs (Ordner definitions; Copyright
+WoWDBDefs Contributors)
+Lizenz: Creative Commons Attribution-ShareAlike 4.0 International
+(CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Die Dateien beschreiben, in welcher Reihenfolge die Spalten der Datentabellen
+des Spiels stehen; das Programm richtet danach beim Aufbau der Datenbank seine
+eigenen Tabellenbeschreibungen aus. Sie enthalten keine Spieldaten von
+Blizzard. In 2.0 kamen TransmogSet, TransmogSetItem, TransmogSetGroup und
+ItemNameDescription hinzu, die die Set-Liste der Gegenstandssuche braucht.
 
 
 Inter (SIL Open Font License 1.1)

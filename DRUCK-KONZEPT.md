@@ -9,6 +9,51 @@ nicht von einer zweiten Instanz angegriffen worden. Vor Stufe 2 gehört das nach
 
 ---
 
+## Stand 2.0 (Dezember 2026): was sich gegenüber diesem Konzept geändert hat
+
+Dieses Konzept beschreibt den Stand vom August. MViewer 2.0 hat drei seiner Entscheidungen
+umgestoßen. Der Text darunter bleibt als Begründung von damals stehen; wo er dem hier
+widerspricht, gilt dieser Abschnitt.
+
+- **Netzaufbereitung in C++ ist angenommen** (gegen Abschnitt 2 und die erste Zeile von
+  Abschnitt 7). Der Grund war der Cosplay-Fall: Ein tragbarer Helm braucht eine echte Wand,
+  und den Umweg über Blender schafft ein Hobby-Nutzer selten. Das STL-Plugin gibt offenen
+  Flächen jetzt selbst eine Wand nach innen (`PrintShell`, Vorgabe 2,0 mm, nur für offene
+  Teile), glättet auf Wunsch (`PrintRefine`) und verschweißt Punkte (`MeshOps`). Was
+  Abschnitt 2 richtig gesehen hat, gilt weiter: Löcher und Durchdringungen bleiben dem
+  Slicer; Verschmelzen zu einem Körper und Voxel-Remesh gibt es nur im Blender-Add-on.
+  Fremdbibliotheken (manifold, OpenVDB, CGAL) sind weiterhin nicht dabei.
+- **Es gibt einen fünften Reiter „Druck“** (gegen Abschnitt 6, „Kein fünfter Reiter“).
+  Aus einer Zahl wurden zu viele Eingaben für einen Abschnitt im Reiter „Export“:
+  Körpergröße, Teileliste mit Maßen, Druckraum, Wandstärke, Glätten, Zerteilen, Export und
+  Übergabe an Formwerk. `--tab` zählt jetzt 0 bis 4. Der Reiter „Export“ verweist mit einem
+  Satz und einem Knopf dorthin.
+- **Zerteilen ist eingebaut** (gegen Abschnitt 6, „Kein Bedienelement zum Zerteilen“, und
+  Abschnitt 9). „Auf Druckraum zerteilen“ schneidet zu große Teile mit geraden Schnitten und
+  schließt die Schnittflächen (`PrintCut`). Zapfen, Dübel und Schwalbenschwanz bleiben
+  bewusst draußen; die haben PrusaSlicer, Bambu Studio und Formwerks STL-Zerleger.
+
+Dazu, was über das Konzept hinausgeht:
+
+- **Maßstab aus der Körpergröße** („Tragbar“): Die Figur wird so groß gerechnet wie der
+  Mensch, der die Teile tragen soll, und alle Teile eines Sets bekommen denselben Maßstab.
+  Gemessen wird der Körper ohne Haare und Rüstung in der Ruhepose. Daneben bleibt die Figur
+  auf eine Höhe in Millimetern („Figur“, Vorgabe 200 mm wie in Abschnitt 6).
+- **3MF neben STL**: eine Datei mit allen Teilen als benannte Objekte, Einheit Millimeter
+  in der Datei (vgl. DRUCK-IDEEN.md, „Die Falle“). STL wird je Teil eine eigene Datei.
+- **Größe vor dem Export**: Ein Probe-Export im Hintergrund misst jedes Teil, und der
+  Reiter zeigt Maße in Zentimetern und „passt“ oder „zu groß“ für den gewählten Druckraum.
+- **Spiegelung**: Linke Waffen, die das Spiel gespiegelt zeigt, werden in jedem Export
+  gespiegelt geschrieben, auch im alten STL-Export.
+- Der alte STL-Export der ganzen Figur (`--print-height`, `--export STL,…`) schreibt bis
+  auf diese Spiegelung dieselbe Datei wie 1.5 und zusätzlich den Teilebericht
+  `<Name>.teile.json`.
+
+Weiter offen: Stufe 0 (Abschnitt 3) ist auch mit 2.0 nicht an einem echten Druck
+abgenommen. Die Maße sind am Programm nachgemessen, nicht am gedruckten Teil.
+
+---
+
 ## 1. Was wir bauen
 
 Du stellst deinen Charakter in MViewer zusammen — oder lädst ein einzelnes Schwert,

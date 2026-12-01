@@ -163,7 +163,11 @@ int wow::MpqFileProvider::init(const QString & dataRoot, const QString & locale)
   for (const QString & path : list)
   {
     HANDLE h = 0;
+#ifdef _UNICODE
     const std::wstring wpath = path.toStdWString();
+#else
+    const std::string wpath = path.toStdString(); // TCHAR is char outside Windows, the path UTF-8
+#endif
     if (SFileOpenArchive(wpath.c_str(), 0, MPQ_OPEN_READ_ONLY, &h))
     {
       Archive a;
@@ -175,7 +179,7 @@ int wow::MpqFileProvider::init(const QString & dataRoot, const QString & locale)
     }
     else
     {
-      LOG_WARNING << "[mpq]   FAILED to open" << path << "(StormLib error" << (int)GetLastError() << ")";
+      LOG_WARNING << "[mpq]   FAILED to open" << path << "(StormLib error" << (int)SErrGetLastError() << ")";
     }
   }
 
@@ -223,7 +227,7 @@ bool wow::MpqFileProvider::closeFile(void * handle)
 {
   if (!handle)
     return false;
-  return SFileCloseFile(handle) != FALSE;
+  return SFileCloseFile(handle) != false;
 }
 
 QString wow::MpqFileProvider::archiveListString() const

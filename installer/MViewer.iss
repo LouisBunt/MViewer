@@ -21,8 +21,8 @@
 ; and Setup rejected the Start-menu group and both shortcut files. "MViewer" is safe in both
 ; roles; the two stay separate so a future name with such a character cannot repeat that.
 #define MyAppNameFs "MViewer"
-#define MyAppVersion "1.5.0"
-#define MyAppVersionNumeric "1.5.0.0"
+#define MyAppVersion "2.0.0"
+#define MyAppVersionNumeric "2.0.0.0"
 
 ; Passed by installer\build-setup.ps1, which counts the staged payload. The UI divides
 ; its progress bar by TotalFiles and prints StageMB on the welcome page; both are

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(MViewer VERSION 1.5.0)
+project(MViewer VERSION 2.0.0)
 
 # The version the running application reports -- window title, About box, trace and log.
 # Without it a bug report cannot say which build it came from. Five other places carry the
@@ -13,8 +13,10 @@ project(MViewer VERSION 1.5.0)
 # 1.0.0 is the public numbering: releases before it (1.5.0-1.8.0) were the early-access
 # line that only existed on this machine and in the repo history. The public count
 # starts where the public does. After 1.1.0 it jumped to 1.5.0 with the online mode;
-# that 1.5.0 is a public release, not the early-access build of the same number.
-set(WMV_QT_VERSION "1.5.0")
+# that 1.5.0 is a public release, not the early-access build of the same number. 2.0.0 adds
+# the wardrobe sets, the "Druck" tab, the hand-over to Formwerk and the Linux build; the
+# AppImage takes its file name from project(... VERSION) above.
+set(WMV_QT_VERSION "2.0.0")
 
 # The product name, in one place. It reached five files last time it changed.
 set(WMV_APP_NAME "MViewer")
@@ -33,6 +35,9 @@ if(MSVC)
   add_compile_options(/utf-8)
 endif()
 
+# Everything from here to the matching else() is the Windows build. On Linux the engine is part
+# of this build and the libraries are system packages: cmake/linux.cmake.
+if(WIN32)
 # The engine -- core.dll, wow.dll and the plugins -- lives in engine/ and is built on its
 # own, before this (engine/CMakeLists.txt says how); this build links its import libraries.
 # The defaults are relative, so a fresh clone builds. Point WMV_SRC / WMV_BUILD elsewhere to
@@ -89,6 +94,9 @@ foreach(lib
 endforeach()
 
 set(CMAKE_PREFIX_PATH ${QT_LOCATION}/lib/cmake)
+else()
+include(cmake/linux.cmake)
+endif()
 find_package(Qt5 5.13 COMPONENTS Core Gui Widgets Network Svg REQUIRED)
 
 add_executable(MViewer WIN32
@@ -106,6 +114,18 @@ add_executable(MViewer WIN32
   ItemBrowser.cpp
   NpcBrowser.cpp
   ItemBrowser.h
+  # 2.0: the set catalogue behind the item browser, and the icons on its rows.
+  Catalog.cpp
+  Catalog.h
+  BlpImage.cpp
+  BlpImage.h
+  IconCache.cpp
+  IconCache.h
+  # 2.0: the print page and the hand-over folder for Formwerk.
+  PrintPanel.cpp
+  PrintPanel.h
+  Handover.cpp
+  Handover.h
   LightPanel.cpp
   LightPanel.h
   ExportController.cpp
@@ -116,6 +136,8 @@ add_executable(MViewer WIN32
   FileTreeModel.h
   GameSource.cpp
   GameSource.h
+  SafeStart.cpp
+  SafeStart.h
   LoadingSplash.cpp
   LoadingSplash.h
   SourceDialog.cpp
@@ -139,11 +161,23 @@ add_executable(MViewer WIN32
 
 set_target_properties(MViewer PROPERTIES OUTPUT_NAME "MViewer")
 
+if(WIN32)
 target_include_directories(MViewer PRIVATE
   ${WMV_SRC}/Source/core
   ${WMV_SRC}/Source/games/wow
   ${WMV_SRC}/ThirdParty
   ${VCPKG_STATIC}/include)
+else()
+target_sources(MViewer PRIVATE LinuxPlatform.cpp LinuxPlatform.h)
+set_target_properties(MViewer PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${WMV_RUNTIME_DIR}"
+  BUILD_WITH_INSTALL_RPATH ON
+  INSTALL_RPATH "$ORIGIN")
+target_include_directories(MViewer PRIVATE
+  ${WMV_SRC}/Source/core
+  ${WMV_SRC}/Source/games/wow
+  ${WMV_THIRDPARTY_INCLUDE})
+endif()
 
 # GLEW is initialised inside wow.dll (games/wow/video.cpp); we only need the
 # headers plus the same static lib so the symbols resolve consistently.
@@ -153,16 +187,28 @@ target_compile_definitions(MViewer PRIVATE
   WMV_APP_NAME="${WMV_APP_NAME}"
   WMV_PROJECT_URL="${WMV_PROJECT_URL}")
 
+if(WIN32)
 target_link_libraries(MViewer
   Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Network Qt5::Svg
   opengl32 glu32
   ${VCPKG_STATIC}/lib/libglew32.lib
   ${WMV_BUILD}/Source/core/Release/core.lib
   ${WMV_BUILD}/Source/games/wow/Release/wow.lib)
+else()
+target_link_libraries(MViewer
+  Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Network Qt5::Svg
+  OpenGL::GL OpenGL::GLU GLEW::GLEW
+  core wow)
+endif()
 
 # The decoder test suite. tests/ is also configurable standalone (see tests/CMakeLists
 # for why); from here it simply becomes a ctest target of the main build.
 include(CTest)
 if(BUILD_TESTING)
   add_subdirectory(tests)
+endif()
+
+# Linux: the program folder in the build tree, and the install rules.
+if(NOT WIN32)
+  include(cmake/linux-package.cmake)
 endif()

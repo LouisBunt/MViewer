@@ -64,6 +64,10 @@ bool wowhead_is_dressing_room_url(const QString& url);
 
 // Decodes `url`. Returns false and fills `error` if the link carries no hash or the
 // hash does not decode to a usable character.
+//
+// The link is text someone pasted, so the work is bounded whatever it holds: a link
+// of more than 2,048 characters, or one whose run-length escapes expand past 4,096,
+// is refused outright, and a number too large for an int reads as 0.
 bool wowhead_parse_dressing_room(const QString& url, WowheadCharacter* out, QString* error);
 
 #endif

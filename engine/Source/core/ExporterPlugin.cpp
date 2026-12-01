@@ -38,7 +38,11 @@
 #include <QtGui/QImage>
 
 // Externals
+#ifdef _WIN32
 #include "ximage.h"
+#else
+#include "TgaWriter.h" // CxImage is not built on Linux
+#endif
 
 // Other libraries
 
@@ -163,9 +167,14 @@ void ExporterPlugin::saveRGBABuffer(unsigned char * pixelsBGRA, int width, int h
   // unfortunatelly, QImage cannot handle tga for writing, use CxImage for now
   if(filename.find(L".tga") != std::wstring::npos)
   {
+#ifdef _WIN32
     CxImage *newImage = new CxImage(0);
     newImage->CreateFromArray(pixelsBGRA, width, height, 32, (width*4), true);
     newImage->Save(filename.c_str(), CXIMAGE_FORMAT_TGA);
+#else
+    if (!core::writeTga32(QString::fromStdWString(filename), pixelsBGRA, width, height))
+      LOG_ERROR << "[texexport] writing the TGA FAILED for" << QString::fromStdWString(filename);
+#endif
   }
   else
   {

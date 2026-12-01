@@ -1,0 +1,87 @@
+MViewer — Fremdkomponenten im Linux-Paket (AppImage)
+====================================================
+
+Ergänzung zu THIRD-PARTY-NOTICES.txt. Jener Text ist für das Windows-Paket
+geschrieben; was er über die Engine, StormLib und CascLib, GLM, listfile.csv
+und die TACT-Schlüssel sagt, gilt hier unverändert. Dieser Text nennt, was im
+Linux-Paket anders ist.
+
+Das Paket ist ein AppImage: eine einzelne Datei, die ein Dateisystem-Abbild
+enthält. Alles hier Genannte liegt darin im Programmordner usr/lib/mviewer.
+Ansehen lässt es sich mit
+
+    ./MViewer-<Version>-x86_64.AppImage --appimage-extract
+
+das den Inhalt in den Ordner squashfs-root entpackt.
+
+Welche Bibliotheken genau mitgeliefert sind, aus welchem Paket und in welcher
+Version, hält das Paket selbst fest: usr/share/doc/mviewer/BIBLIOTHEKEN.txt
+wird beim Bau geschrieben, und daneben liegt unter licenses/ zu jedem dieser
+Pakete dessen Urheber- und Lizenzdatei, so wie die Distribution sie ausliefert.
+Die Bibliotheken stammen unverändert aus den Paketen der Distribution, auf der
+das Paket gebaut wurde (für die veröffentlichten Pakete Ubuntu 22.04); geändert
+ist an ihnen nur der eingetragene Suchpfad für ihre Nachbarn (RUNPATH).
+
+
+1. Autodesk FBX SDK  —  libfbxsdk.so
+------------------------------------------------------------------
+Statt libfbxsdk.dll. Bedingungen und Autodesks Hinweis wie in
+THIRD-PARTY-NOTICES.txt, Abschnitt 1. Ist das Paket ohne FBX SDK gebaut,
+fehlen libfbxsdk.so und der FBX-Exporter (plugins/libfbxexporter.so).
+
+
+2. Qt 5  —  libQt5Core.so.5, libQt5Gui.so.5, libQt5Widgets.so.5,
+            libQt5Network.so.5, libQt5Xml.so.5, libQt5Svg.so.5,
+            libQt5DBus.so.5, libQt5XcbQpa.so.5 und qt/plugins/
+------------------------------------------------------------------
+Copyright (C) The Qt Company Ltd. und Mitwirkende.
+Verwendet unter der GNU Lesser General Public License, Version 3 (LGPLv3).
+
+Hier nicht Qt 5.13 aus dem Qt-Installer, sondern Qt 5.15 aus den Paketen der
+Distribution. Die Bibliotheken sind eigenständige Dateien und nicht statisch
+eingebunden. Wer sie durch eine eigene Fassung ersetzen will: das AppImage wie
+oben entpacken, die Datei im Programmordner austauschen und squashfs-root/AppRun
+starten.
+
+Lizenztext: https://www.gnu.org/licenses/lgpl-3.0.html
+Quellcode:  die Quellpakete der Distribution (qtbase-opensource-src,
+            qtsvg-opensource-src, qtimageformats-opensource-src),
+            https://packages.ubuntu.com
+
+
+3. OpenSSL  —  libssl.so.3, libcrypto.so.3
+------------------------------------------------------------------
+Copyright (C) The OpenSSL Project. Verwendet unter der Apache-Lizenz 2.0.
+Zweck wie in THIRD-PARTY-NOTICES.txt, Abschnitt 3.
+
+
+4. GLEW und GLU  —  libGLEW.so.2.2, libGLU.so.1
+------------------------------------------------------------------
+Anders als unter Windows nicht fest eingebunden, sondern als eigene Dateien.
+GLEW: Copyright (C) Milan Ikits, Marcelo Magallon u. a. — modifizierte
+BSD-/MIT-Lizenz. GLU (Mesa): SGI Free Software License B.
+
+
+5. Weitere Bibliotheken
+------------------------------------------------------------------
+Qt und das FBX SDK brauchen ihrerseits Bibliotheken, die nicht auf jedem
+System in passender Fassung vorhanden sind und deshalb mitreisen — darunter
+ICU (Unicode-Lizenz), libxml2 (MIT), GLib (LGPL 2.1 oder neuer), PCRE2 (BSD),
+libpng, libjpeg-turbo, zstd, die xcb-Hilfsbibliotheken und libxkbcommon (MIT),
+D-Bus, die MIT-Kerberos-Bibliotheken und libsystemd (LGPL 2.1 oder neuer).
+Die vollständige Liste mit den Lizenztexten steht, wie oben gesagt, im Paket.
+
+Nicht mitgeliefert und vom System genommen werden die C- und C++-
+Laufzeitbibliotheken, OpenGL samt Grafiktreiber, libX11 und libxcb,
+fontconfig, FreeType, HarfBuzz und zlib — die Auswahl folgt der Ausschlussliste
+des AppImage-Projekts (installer/linux/excludelist im Quellcode).
+
+Die Microsoft Visual C++ Runtime (Abschnitt 6 dort) gibt es hier nicht.
+
+
+6. AppImage-Laufzeit
+------------------------------------------------------------------
+Der Anfang der Datei ist die Laufzeit des AppImage-Projekts (type2-runtime,
+https://github.com/AppImage/type2-runtime, MIT-Lizenz). Sie hängt das Abbild
+ein und startet das Programm; fest eingebunden sind darin unter anderem
+squashfuse (BSD), libfuse (LGPL 2.1), zstd und zlib.

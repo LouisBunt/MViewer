@@ -27,10 +27,12 @@
 // Includes / class Declarations
 //--------------------------------------------------------------------
 // STL
+#include <algorithm>
 #include <cmath>
-#include <cwchar>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <string>
 #include <vector>
 
 // Qt
@@ -46,13 +48,17 @@
 // Other libraries
 #include "Bone.h"
 #include "ModelRenderPass.h"
+#include "WoWItem.h"
 #include "WoWModel.h"
 
 #include "GlobalSettings.h"
 #include "logger/Logger.h"
 
 // Current library
+#include "PartsReport.h"
 #include "PrintMesh.h"
+#include "PrintPipeline.h"
+#include "PrintRecipe.h"
 
 // Namespaces used
 //--------------------------------------------------------------------
@@ -71,11 +77,12 @@ namespace
     return QLocale(QLocale::German, QLocale::Germany).toString(v, 'f', decimals);
   }
 
-  // The one number the user is asked for, and its sanity bounds. 200 mm is where a common FDM
-  // printer still resolves the details and the figure still fits the bed (DRUCK-KONZEPT.md).
-  const double DEFAULT_HEIGHT_MM = 200.0;
-  const double MIN_HEIGHT_MM = 10.0;
-  const double MAX_HEIGHT_MM = 2000.0;
+  // The sentences PrintRecipe and PrintPipeline hand back are UTF-8.
+  std::wstring fromUtf8(const std::string & s)
+  {
+    return QString::fromUtf8(s.data(), (int)s.size()).toStdWString();
+  }
+
   // Above this the figure does not fit the Z of widespread printers (MK3S 210 mm,
   // CORE One 270 mm) without being cut -- which is the slicer's job, not ours.
   const double COMMON_BUILD_HEIGHT_MM = 250.0;
@@ -168,6 +175,185 @@ namespace
     s.open(QString::fromStdWString(path).toLocal8Bit().constData(), mode | std::ios::binary);
 #endif
   }
+
+  // The files of one export: everything PrintPipeline writes lies next to the target, under
+  // names it derives from the target's. This is the only place where those names meet a disk.
+  class TargetFolder : public PrintPipeline::Files
+  {
+    public:
+      explicit TargetFolder(const QFileInfo & target) : m_folder(target.path()) {}
+
+      std::unique_ptr<std::ostream> create(const std::string & name) override
+      {
+        std::unique_ptr<std::ofstream> out(new std::ofstream);
+        openBinary(*out, pathOf(name), std::ios::out | std::ios::trunc);
+        if (!*out)
+          return std::unique_ptr<std::ostream>();
+        return std::unique_ptr<std::ostream>(out.release());
+      }
+
+      std::unique_ptr<std::istream> open(const std::string & name) override
+      {
+        std::unique_ptr<std::ifstream> in(new std::ifstream);
+        openBinary(*in, pathOf(name), std::ios::in);
+        if (!*in)
+          return std::unique_ptr<std::istream>();
+        return std::unique_ptr<std::istream>(in.release());
+      }
+
+    private:
+      std::wstring pathOf(const std::string & name) const
+      {
+        return (m_folder + "/" + QString::fromUtf8(name.data(), (int)name.size())).toStdWString();
+      }
+
+      QString m_folder;
+  };
+
+  // The side of a piece that has no attachment point of its own (merged into the mesh): only
+  // the two hand slots say one.
+  PartsReport::Side sideOfSlot(CharSlots slot)
+  {
+    if (slot == CS_HAND_RIGHT)
+      return PartsReport::Right;
+    if (slot == CS_HAND_LEFT)
+      return PartsReport::Left;
+    return PartsReport::Middle;
+  }
+
+  // Which side of the body a piece sits on. The two hand slots say it themselves, wherever
+  // the weapon hangs while sheathed; everything else goes by its attachment point.
+  PartsReport::Side sideOf(CharSlots slot, POSITION_SLOTS at)
+  {
+    if (slot == CS_HAND_RIGHT || slot == CS_HAND_LEFT)
+      return sideOfSlot(slot);
+    switch (at)
+    {
+      case ATT_LEFT_WRIST:
+      case ATT_LEFT_PALM:
+      case ATT_LEFT_ELBOW:
+      case ATT_LEFT_SHOULDER:
+      case ATT_LEFT_KNEE:
+      case ATT_LEFT_HIP:
+      case ATT_LEFT_SHOULDER_HORIZONTAL:
+      case ATT_LEFT_PALM2:
+      case ATT_LEFT_BACK_SHEATH:
+      case ATT_LEFT_BACK:
+      case ATT_LEFT_HIP_SHEATH:
+      case ATT_LEFT_FOOT:
+      case ATT_ALTERED_SHOULDER_L:
+        return PartsReport::Left;
+      case ATT_RIGHT_PALM:
+      case ATT_RIGHT_ELBOW:
+      case ATT_RIGHT_SHOULDER:
+      case ATT_RIGHT_KNEE:
+      case ATT_RIGHT_HIP:
+      case ATT_RIGHT_SHOULDER_HORIZONTAL:
+      case ATT_RIGHT_PALM2:
+      case ATT_RIGHT_BACK_SHEATH:
+      case ATT_RIGHT_BACK:
+      case ATT_RIGHT_HIP_SHEATH:
+      case ATT_RIGHT_FOOT:
+      case ATT_ALTERED_SHOULDER_R:
+        return PartsReport::Right;
+      default:
+        return PartsReport::Middle;
+    }
+  }
+
+  // The height of a character's body in model units: what a wearer's body height is divided
+  // by to get the scale of a costume. Measured on the skin alone and in the bind pose, in which
+  // every character stands upright -- hair, a helmet, a raised weapon or a bow in the current
+  // pose must not make the wearer "taller" and every piece smaller. The skin is geoset 0 plus
+  // the shown torso (22xx) and head shape (32xx): on the HD models geoset 0 ends at the neck
+  // (human male 1.72 units, with the head 2.02; an orc 2.05 and 2.30, measured on the live
+  // models). Only the character's own geosets count, before the first merged range, so
+  // neither a merged helmet's nor a customisation model's geosets do. The model stands on
+  // z = 0; the skin may end above it where the feet are a geoset of their own, so the ground
+  // counts as the lower end. 0 when there is no skin to measure.
+  double bodyHeight(WoWModel * model)
+  {
+    size_t own = model->geosets.size();
+    for (const auto & r : model->mergedGeosetRanges)
+      own = (std::min)(own, (size_t)r.second.first);
+    bool any = false;
+    float top = 0.0f, bottom = 0.0f;
+    for (size_t gi = 0; gi < own; gi++)
+    {
+      const ModelGeosetHD * g = model->geosets[gi];
+      if (!g)
+        continue;
+      const int group = (int)(g->id / 100);
+      const bool skin = g->id == 0 || (g->display && (group == CG_TORSO || group == CG_FACE));
+      if (!skin)
+        continue;
+      const size_t end = (std::min)((size_t)g->vstart + g->vcount, model->origVertices.size());
+      for (size_t v = g->vstart; v < end; v++)
+      {
+        const float z = model->origVertices[v].pos.z;
+        top = any ? (std::max)(top, z) : z;
+        bottom = any ? (std::min)(bottom, z) : z;
+        any = true;
+      }
+    }
+    if (!any)
+      return 0.0;
+    return (double)top - (double)(std::min)(bottom, 0.0f);
+  }
+
+  // A left-hand weapon whose item asks for it is drawn mirrored in its own frame
+  // (WoWItem.cpp sets mirrored_, WoWModel::drawModel flips Y). The file has to show it the
+  // same way, or a curved off-hand blade comes out as a second main-hand one.
+  glm::mat4 itemMirror(const WoWModel * item)
+  {
+    return item->mirrored_ ? glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, -1.0f, 1.0f))
+                           : glm::mat4(1.0f);
+  }
+
+  // The character's items in a fixed order: by slot, then by item. WoWModel keeps them in
+  // an unordered set of pointers, whose order follows heap addresses and so changes from run
+  // to run. Walked in that order, the parts were numbered differently each time
+  // ("_01_kopf" once, "_03_kopf" the next) and the triangles of the old STL export came in
+  // another order. One item per slot, so the order is complete.
+  std::vector<WoWItem *> itemsInOrder(WoWModel * model)
+  {
+    std::vector<WoWItem *> list;
+    for (WoWModel::iterator it = model->begin(); it != model->end(); ++it)
+      if (*it)
+        list.push_back(*it);
+    std::stable_sort(list.begin(), list.end(), [](WoWItem * a, WoWItem * b) {
+      if ((int)a->slot() != (int)b->slot())
+        return (int)a->slot() < (int)b->slot();
+      return a->id() < b->id();
+    });
+    return list;
+  }
+
+  std::string utf8(const QString & s)
+  {
+    const QByteArray b = s.toUtf8();
+    return std::string(b.constData(), (size_t)b.size());
+  }
+
+  // A model from the game's item folders ("item/objectcomponents/head/..."): a piece of
+  // equipment even when nobody wears it, as opposed to a creature or a building.
+  bool isItemModel(const WoWModel * model)
+  {
+    return QString::fromStdString(model->modelname).toLower().replace('\\', '/')
+             .startsWith(QLatin1String("item/"));
+  }
+
+  // The export target as PrintPipeline names its files after it.
+  PrintPipeline::Target targetOf(const QFileInfo & target)
+  {
+    PrintPipeline::Target t;
+    t.fileName = utf8(target.fileName());
+    t.base = utf8(target.completeBaseName());
+    t.threeMf = target.suffix().compare("3mf", Qt::CaseInsensitive) == 0;
+    t.producer = utf8(QString("%1 %2").arg(QString::fromStdWString(GLOBALSETTINGS.appName()))
+                                      .arg(QString::fromStdWString(GLOBALSETTINGS.appVersion())));
+    return t;
+  }
 }
 
 
@@ -210,46 +396,93 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
     return false;
   }
 
-  // The requested height. Anything unparseable or absurd is refused rather than silently
+  // What was asked for. Anything unparseable or absurd is refused rather than silently
   // replaced: a 20 mm figure written where 200 was meant looks like success in the dialog.
-  const std::wstring raw = parameter(L"print.height_mm", std::to_wstring(DEFAULT_HEIGHT_MM));
-  wchar_t * end = nullptr;
-  const double heightMm = std::wcstod(raw.c_str(), &end);
-  if (end == raw.c_str() || !(heightMm >= MIN_HEIGHT_MM && heightMm <= MAX_HEIGHT_MM))
+  PrintRecipe::Recipe recipe;
   {
-    m_lastError = W(L"Druckhöhe „%1“ ist keine Zahl zwischen %2 und %3 mm.")
-                    .arg(QString::fromStdWString(raw)).arg(MIN_HEIGHT_MM).arg(MAX_HEIGHT_MM)
-                    .toStdWString();
-    return false;
+    std::string why;
+    if (!PrintRecipe::parse(m_parameters, recipe, &why))
+    {
+      m_lastError = fromUtf8(why);
+      return false;
+    }
   }
+  const QFileInfo targetInfo(QString::fromStdWString(target));
+  const bool threeMf = targetOf(targetInfo).threeMf;
+  // Nothing 2.0 added is asked for, so the file is the one 1.x wrote, to the byte. A .3mf
+  // target is never that: 1.x knew no 3MF and would have put STL bytes under that name.
+  const bool legacy = PrintRecipe::isLegacy(recipe) && !threeMf;
+  const double heightMm = recipe.heightMm;
 
-  LOG_INFO << "Exporting" << model->modelname.c_str() << "as STL for printing, height"
-           << heightMm << "mm, to" << QString::fromStdWString(target);
+  if (legacy)
+    LOG_INFO << "Exporting" << model->modelname.c_str() << "as STL for printing, height"
+             << heightMm << "mm, to" << QString::fromStdWString(target);
+  else
+    LOG_INFO << "Exporting" << model->modelname.c_str() << "for printing (fit"
+             << (int)recipe.fit << ", parts" << (int)recipe.parts << ", wall" << recipe.wallMm
+             << "mm, refine" << recipe.refine << ", split" << recipe.split << ", dry run"
+             << recipe.dryRun << ") to" << QString::fromStdWString(target);
 
-  PrintMesh::Triangles tris;
+  // --- the geometry, part by part -------------------------------------------------------------
+  PrintPipeline::Input in;
+  in.modelName = utf8(QFileInfo(model->name()).baseName());
+  in.character = (model->modelType == MT_CHAR);
+  in.bodyShown = model->showModel;
+  // ChrRaces ids are small positive numbers. Anything else is a race the engine did not
+  // resolve, and the report is better without it than with a wrong one.
+  if (in.character && model->infos.raceID > 0 && model->infos.raceID < 1000)
+  {
+    in.raceId = model->infos.raceID;
+    if (model->infos.sexID == 0 || model->infos.sexID == 1)
+      in.sex = model->infos.sexID;
+  }
+  in.bodyHeightUnits = in.character ? bodyHeight(model) : 0.0;
+
   QStringList sheets;
   Counters counters;
 
   // The viewport's mirror is part of what the user sees, so it is part of what gets printed
   // (PrintMesh::appendTriangle fixes the winding). The uniform scale_ is not: the figure is
-  // rescaled to the requested height regardless.
+  // rescaled to the requested size regardless.
   glm::mat4 bodyWorld(1.0f);
   if (model->mirrored_)
     bodyWorld = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, -1.0f, 1.0f));
 
+  // Which of the character's geosets belong to an equipment piece: the "collections" models
+  // merged into its mesh. Everything else is the body (customisation models included).
+  Destination bodyTo;
+  if (in.character)
+  {
+    bodyTo.partOfGeoset.assign(model->geosets.size(), -1);
+    for (WoWItem * item : itemsInOrder(model))
+    {
+      if (!item || !item->mergedModel())
+        continue;
+      const auto range = model->mergedGeosetRanges.find(item->mergedModel());
+      if (range == model->mergedGeosetRanges.end())
+        continue;
+      const size_t part = PrintPipeline::partFor(in, PrintPipeline::Merged, (int)item->slot(),
+                                                 sideOfSlot(item->slot()),
+                                                 (std::max)(item->id(), 0), std::string());
+      for (size_t g = range->second.first;
+           g < (size_t)range->second.first + range->second.second && g < bodyTo.partOfGeoset.size(); g++)
+        bodyTo.partOfGeoset[g] = (int)part;
+    }
+  }
+
   // The body's bone matrices are needed whether or not the body is shown: the attachments
   // below hang off them even when the body itself is hidden (item view).
   const std::vector<glm::mat4> bodyBones = boneMatrices(model);
-  const bool bodyShown = model->showModel;
-  collect(model, bodyWorld, bodyBones, tris, sheets, counters);
+  collect(model, bodyWorld, bodyBones, bodyTo, in, sheets, counters);
 
   // Attachments: the same walk as FBXExporter::createMeshes() and the OBJ exporter, the same
   // world transform WMV renders with (ModelAttachment::setup: bone.mat, then the attachment
-  // offset), and the same rule -- what the viewport hides, the export leaves out.
+  // offset, then the item's own mirror), and the same rule -- what the viewport hides, the
+  // export leaves out.
   size_t items = 0;
-  for (WoWModel::iterator it = model->begin(); it != model->end(); ++it)
+  for (WoWItem * worn : itemsInOrder(model))
   {
-    std::map<POSITION_SLOTS, WoWModel *> itemModels = (*it)->models();
+    std::map<POSITION_SLOTS, WoWModel *> itemModels = worn->models();
     for (auto & slot : itemModels)
     {
       WoWModel * item = slot.second;
@@ -264,15 +497,24 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
         if (b >= 0 && b < (int)bodyBones.size())
           world = bodyWorld * bodyBones[b] * glm::translate(glm::mat4(1.0f), model->atts[l].pos);
       }
+      world = world * itemMirror(item);
 
+      Destination to;
+      to.fixedPart = (int)PrintPipeline::partFor(in, PrintPipeline::Attached, (int)worn->slot(),
+                                                 sideOf(worn->slot(), slot.first),
+                                                 (std::max)(worn->id(), 0), std::string());
       const std::vector<glm::mat4> itemBones = boneMatrices(item);
-      const size_t before = tris.size();
-      collect(item, world, itemBones, tris, sheets, counters);
-      if (tris.size() > before)
+      if (collect(item, world, itemBones, to, in, sheets, counters) > 0)
         items++;
     }
   }
+  in.effectPasses = counters.effectPasses;
 
+  if (!legacy)
+    return exportPrint(in, recipe, targetInfo);
+
+  // --- the export of 1.x ------------------------------------------------------------------------
+  PrintMesh::Triangles tris = PrintPipeline::flatten(in);
   if (tris.empty())
   {
     m_lastError = W(L"Nichts zu exportieren: kein sichtbares Teil mit druckbarer Geometrie. "
@@ -282,27 +524,24 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
 
   // Scale: from the model's own units (yards) to the requested millimetres, measured on the
   // kept geometry -- a gnome and a tauren are a factor two apart, so nothing is hardcoded.
-  //
-  // Which extent the number applies to: a character stands, so it is the height. A part on
-  // its own does not stand -- a sword lies along X, a shield spreads across X/Y -- and there
-  // the number means the long side; fitting a sword's Z thickness to 100 mm made it 526 mm
-  // long. Creatures are not MT_CHAR but stand too, and for them the longest extent IS Z.
+  // Which extent the number applies to is PrintPipeline::legacyFit's business: the height of
+  // a standing figure, the long side of anything else.
+  const bool bodyShown = model->showModel;
   const bool figure = (model->modelType == MT_CHAR) && bodyShown;
-  const int axis = figure ? 2 : PrintMesh::longestAxis(PrintMesh::bounds(tris));
-  const double realSizeMm = PrintMesh::bounds(tris).size()[axis] * PrintMesh::MM_PER_MODEL_UNIT;
-  if (PrintMesh::fitExtent(tris, axis, (float)heightMm) <= 0.0f)
+  PrintPipeline::LegacyFit fit;
+  switch (PrintPipeline::legacyFit(tris, figure, heightMm, fit))
   {
-    m_lastError = W(L"Das Modell hat keine Ausdehnung -- nichts zu skalieren.").toStdWString();
-    return false;
+    case PrintPipeline::LegacyNoExtent:
+      m_lastError = W(L"Das Modell hat keine Ausdehnung -- nichts zu skalieren.").toStdWString();
+      return false;
+    case PrintPipeline::LegacyNothingLeft:
+      m_lastError = W(L"Nach dem Entfernen entarteter Dreiecke bleibt keine Geometrie.").toStdWString();
+      return false;
+    default:
+      break;
   }
-  // Slivers only produce slicer warnings. Dropped after scaling so the threshold is in mm^2;
-  // if the extreme point of the figure sat on a sliver, the size moved and is fitted again.
-  const size_t degenerate = PrintMesh::dropDegenerate(tris, PrintMesh::MIN_TRIANGLE_AREA_MM2);
-  if (degenerate > 0 && PrintMesh::fitExtent(tris, axis, (float)heightMm) <= 0.0f)
-  {
-    m_lastError = W(L"Nach dem Entfernen entarteter Dreiecke bleibt keine Geometrie.").toStdWString();
-    return false;
-  }
+  const int axis = fit.axis;
+  const double realSizeMm = fit.realSizeMm;
 
   // Write.
   {
@@ -359,6 +598,9 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
   // slicer would otherwise be the first to raise. The box is given as X × Y × Z, the axes
   // every slicer labels the same way; a WoW model faces +X and stands along Z.
   QStringList lines;
+  // The warnings among them go to the parts report as well: the print page and the hand-over
+  // read their hints from there, not from this dialog text.
+  QStringList hints;
   QString what;
   if (model->modelType != MT_CHAR)
     what = W(L"Modell");
@@ -382,31 +624,62 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
 
   const float contact = std::min(info.contact.x, info.contact.y);
   if (contact < PrintMesh::CONTACT_MIN_MM)
-    lines << W(L"⚠ Standfläche nur %1 × %2 mm — das Teil berührt die Platte kaum. "
+  {
+    hints << W(L"Standfläche nur %1 × %2 mm — das Teil berührt die Platte kaum. "
                L"Im Slicer auf eine Fläche legen (PrusaSlicer: Taste F) oder Raft/Brim "
                L"einschalten, sonst wird es abgewiesen.")
                .arg(num(info.contact.x, 1)).arg(num(info.contact.y, 1));
+    lines << W(L"⚠ ") + hints.last();
+  }
   else
     lines << W(L"Standfläche %1 × %2 mm.").arg(num(info.contact.x)).arg(num(info.contact.y));
 
   if (heightMm > COMMON_BUILD_HEIGHT_MM)
-    lines << W(L"⚠ %1 mm passt auf die meisten Drucker nicht — im Slicer zerteilen "
+  {
+    hints << W(L"%1 mm passt auf die meisten Drucker nicht — im Slicer zerteilen "
                L"(PrusaSlicer: Taste C).").arg(num(heightMm));
+    lines << W(L"⚠ ") + hints.last();
+  }
 
   if (!sheets.isEmpty())
-    lines << W(L"⚠ Ohne Dicke: %1 — solche Flächen druckt der Slicer nicht. "
+  {
+    hints << W(L"Ohne Dicke: %1 — solche Flächen druckt der Slicer nicht. "
                L"Vor dem Druck in Blender verdicken (Add-on „MViewer FBX“, „3D-Druck“).")
                .arg(sheets.join(", "));
+    lines << W(L"⚠ ") + hints.last();
+  }
 
   if (counters.effectPasses > 0)
-    lines << W(L"%1 Effektflächen (Glühen, Partikel-Ebenen) weggelassen.")
+  {
+    hints << W(L"%1 Effektflächen (Glühen, Partikel-Ebenen) weggelassen.")
                .arg((int)counters.effectPasses);
+    lines << hints.last();
+  }
 
   lines << (figure
               ? W(L"Die Datei ist maßstabsgerecht und steht auf der Platte. Wasserdicht "
                   L"(Nähte an Hals, Handgelenk, Knöchel) macht sie erst der Blender-Schritt.")
               : W(L"Die Datei ist maßstabsgerecht und liegt auf der Platte. Offene Kanten und "
                   L"dünne Flächen schließt erst der Blender-Schritt."));
+
+  // The parts report beside it, as after every print export: the print page and the hand-over
+  // read the sizes from there. The STL above is complete and checked without it, so a report
+  // that cannot be written is a remark, not a failed export.
+  {
+    const PrintPipeline::Target t = targetOf(targetInfo);
+    TargetFolder folder(targetInfo);
+    std::string why;
+    std::vector<std::string> reportHints;
+    for (const QString & hint : hints)
+    {
+      const QByteArray utf8 = hint.toUtf8();
+      reportHints.push_back(std::string(utf8.constData(), (size_t)utf8.size()));
+    }
+    const PartsReport::Report report =
+      PrintPipeline::legacyReport(in, recipe, t, fit, info.triangles, info.bounds, reportHints);
+    if (!PrintPipeline::writeReport(folder, t, report, &why))
+      lines << W(L"⚠ ") + QString::fromStdWString(fromUtf8(why));
+  }
 
   for (const QString & line : lines)
     LOG_INFO << line;
@@ -419,12 +692,31 @@ bool STLExporter::exportModel(Model * m, std::wstring target)
 
 // Private methods
 //--------------------------------------------------------------------
-void STLExporter::collect(WoWModel * model, const glm::mat4 & world,
-                          const std::vector<glm::mat4> & bones, PrintMesh::Triangles & tris,
-                          QStringList & sheets, Counters & c) const
+bool STLExporter::exportPrint(const PrintPipeline::Input & in, const PrintRecipe::Recipe & recipe,
+                              const QFileInfo & target)
+{
+  TargetFolder folder(target);
+  PrintPipeline::Outcome outcome;
+  if (!PrintPipeline::run(in, recipe, targetOf(target), folder, outcome))
+  {
+    m_lastError = fromUtf8(outcome.error);
+    return false;
+  }
+  QStringList lines;
+  for (const std::string & line : outcome.lines)
+    lines << QString::fromUtf8(line.data(), (int)line.size());
+  for (const QString & line : lines)
+    LOG_INFO << line;
+  m_lastReport = lines.join("\n").toStdWString();
+  return true;
+}
+
+size_t STLExporter::collect(WoWModel * model, const glm::mat4 & world,
+                            const std::vector<glm::mat4> & bones, const Destination & to,
+                            PrintPipeline::Input & in, QStringList & sheets, Counters & c) const
 {
   if (!model || !model->showModel)
-    return;
+    return 0;
 
   // The pose. model->vertices is a mapped VBO pointer that is only valid inside animate();
   // the OBJ exporter reads it anyway, which is one of its three bugs. Skin here from the bind
@@ -477,6 +769,7 @@ void STLExporter::collect(WoWModel * model, const glm::mat4 & world,
     keep[p->geoIndex] = true;
   }
 
+  size_t total = 0;
   for (const auto & kv : keep)
   {
     if (!kv.second || kv.first < 0 || kv.first >= (int)model->geosets.size())
@@ -489,8 +782,30 @@ void STLExporter::collect(WoWModel * model, const glm::mat4 & world,
       continue;
     }
 
+    // A part whose edges are mostly open is a sheet: a cape, a tabard, a skirt. Measured on
+    // the indexed geometry, before it becomes triangle soup and the information is gone.
     const uint32 * idx = &model->indices[g->istart];
     const size_t faces = g->icount / 3;
+    const float open = PrintMesh::openEdgeRatio(idx, g->icount);
+    const bool sheet = open > PrintMesh::OPEN_SHEET_RATIO && faces >= OPEN_SHEET_MIN_TRIANGLES;
+
+    // Where the geoset goes: the attachment's piece, the merged piece it belongs to, or the
+    // body -- a sheet of the body as a part of its own, so the 2.0 path can give it a wall.
+    size_t part = 0;
+    if (to.fixedPart >= 0)
+      part = (size_t)to.fixedPart;
+    else if ((size_t)kv.first < to.partOfGeoset.size() && to.partOfGeoset[kv.first] >= 0)
+      part = (size_t)to.partOfGeoset[kv.first];
+    else if (model->modelType != MT_CHAR)
+      part = PrintPipeline::partFor(in, isItemModel(model) ? PrintPipeline::ItemModel : PrintPipeline::Model,
+                                    -1, PartsReport::Middle, 0, in.modelName);
+    else if (sheet)
+      part = PrintPipeline::partFor(in, PrintPipeline::BodySheet, -1, PartsReport::Middle, 0,
+                                    utf8(partLabel(model, g)));
+    else
+      part = PrintPipeline::partFor(in, PrintPipeline::Body, -1, PartsReport::Middle, 0, std::string());
+
+    PrintMesh::Triangles & tris = in.parts[part].tris;
     size_t written = 0;
     for (size_t f = 0; f < faces; f++)
     {
@@ -502,16 +817,16 @@ void STLExporter::collect(WoWModel * model, const glm::mat4 & world,
     }
     if (written == 0)
       continue;
+    PrintPipeline::appended(in, part, written);
+    total += written;
     c.geosets++;
 
-    // A part whose edges are mostly open is a sheet: a cape, a tabard, a skirt. Measured on
-    // the indexed geometry, before it becomes triangle soup and the information is gone.
-    const float open = PrintMesh::openEdgeRatio(idx, g->icount);
-    if (open > PrintMesh::OPEN_SHEET_RATIO && faces >= OPEN_SHEET_MIN_TRIANGLES)
+    if (sheet)
     {
       const QString label = partLabel(model, g);
       if (!sheets.contains(label))
         sheets << label;
     }
   }
+  return total;
 }

@@ -38,6 +38,8 @@
 #include <QNetworkRequest>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
 #include <qjsondocument.h>
@@ -92,6 +94,10 @@ bool ArmoryImporter::acceptURL(QString url) const
 // binary by design) -- the Blizzard client secret lives only on the proxy server, never
 // here. See tools/armory-proxy/README.md.
 static const QString DEFAULT_ARMORY_PROXY_URL = "https://wmv-armory.wmwarmory.workers.dev/?region=%s&realm=%s&character=%s&key=X5qtjCWegxwQfk40PS8EGcnNdD3Y";
+
+// The import waits for the proxy inside an event loop on the interface's thread. A server that
+// accepts the connection and then says nothing used to hold the window for good.
+static const int ARMORY_TIMEOUT_MS = 15000;
 
 // Substitute the first three "%s" placeholders in the proxy template, in order
 // (region, realm, character), URL-encoding each value EXACTLY ONCE. Values parsed
@@ -614,6 +620,19 @@ As you can see, this will give us almost all the data we need to properly rebuil
       QString realm;
       QString charName;
 
+      // The link's host and path, taken apart by QUrl. They used to be cut out of the text
+      // by counted characters and list positions, and a link without the expected path
+      // (a pasted "blizzard.com" was enough) indexed past the end of the list, which ends a
+      // release build. A link too short for the positions read below is now a link that
+      // could not be parsed.
+      const QUrl parsedUrl = QUrl::fromUserInput(strUrl);
+      const QStringList segments = parsedUrl.path(QUrl::FullyEncoded).split('/', QString::SkipEmptyParts);
+      // The path is split while still encoded, so that an encoded "/" stays inside its
+      // segment; the two names are decoded afterwards. QUrl encodes a name typed with an
+      // accent, and an encoded name does not lower-case: "Ártemis" has to reach the proxy
+      // as "ártemis", as it did when the link was cut up as plain text.
+      auto decoded = [&segments](int position) { return QUrl::fromPercentEncoding(segments.at(position).toUtf8()); };
+
       // Seems to redirect to worldofwarcraft.com as of Sept 2018.
       if (strUrl.indexOf("battle.net") != -1)
       {
@@ -633,11 +652,16 @@ As you can see, this will give us almost all the data we need to properly rebuil
           return 2;
         }
 
-        const auto strList = strUrl.mid(7).split("/");
+        if (segments.size() < 3)
+        {
+          LOG_ERROR << "Armory: could not parse the character link (region/realm/name).";
+          return 6;
+        }
 
-        region = strList.at(0).mid(0, strList.at(0).indexOf("."));
-        realm = strList.at(strList.size() - 3);
-        charName = strList.at(strList.size() - 2).mid(0, strUrl.lastIndexOf("?") - 1);
+        const QString host = parsedUrl.host();
+        region = host.left(host.indexOf('.'));
+        realm = decoded(segments.size() - 3);
+        charName = decoded(segments.size() - 2);
         LOG_INFO << "Battle Net, CharName: " << charName << " Realm: " << realm << " Region: " << region;
       }
       else if ((strUrl.indexOf("worldofwarcraft.com") != -1) || (url.indexOf("blizzard.com") != -1))
@@ -647,15 +671,19 @@ As you can see, this will give us almost all the data we need to properly rebuil
         // or (new in 2023) https://worldofwarcraft.blizzard.com/en-gb/character/eu/silvermoon/n%C3%A1tnat
 
         LOG_INFO << qPrintable(strUrl);
-        const auto strList = strUrl.mid(8).split("/");
+        if (segments.size() < 2)
+        {
+          LOG_ERROR << "Armory: could not parse the character link (region/realm/name).";
+          return 6;
+        }
 
-        if(strList.size() > 5 ) // new form
-          region = strList.at(3);
+        if(segments.size() > 4 ) // new form
+          region = segments.at(2);
         else
-          region = strList.at(1);
+          region = segments.at(0);
 
-        realm = strList.at(strList.size() - 2);
-        charName = strList.at(strList.size() - 1);
+        realm = decoded(segments.size() - 2);
+        charName = decoded(segments.size() - 1);
         const int q = charName.indexOf('?'); // strip any trailing query string
         if (q >= 0)
           charName = charName.left(q);
@@ -742,10 +770,13 @@ As you can see, this will give us almost all the data we need to properly rebuil
       return 3;
   }
 
-  LOG_INFO << "Final API Page:" << qPrintable(apiPage);
+  // The log names the server and the size of its answer, and no more: the address carries
+  // the proxy's access key, and the answer is somebody's character sheet. Log files get
+  // attached to bug reports.
+  LOG_INFO << "Armory request to" << qPrintable(QUrl(apiPage).host());
 
   const auto bts = getURLData(apiPage);
-  LOG_INFO << "Armory response (" << bts.size() << " bytes):" << bts;
+  LOG_INFO << "Armory response:" << bts.size() << "bytes";
   result = QJsonDocument::fromJson(bts).object();
   if (result.isEmpty())
   {
@@ -765,6 +796,17 @@ QByteArray ArmoryImporter::getURLData(const QString & inputUrl) const
     return QByteArray();
   }
 
+  // The address is the built-in one or the user's own from the settings file. Over plain
+  // http the access key and the character asked for would cross the network readable, and
+  // the answer could be anyone's; only a proxy on this machine is taken without TLS.
+  const QString host = url.host().toLower();
+  const bool loopback = (host == "localhost" || host == "127.0.0.1" || host == "::1");
+  if (url.scheme().toLower() != "https" && !(loopback && url.scheme().toLower() == "http"))
+  {
+    LOG_ERROR << "Armory: the proxy address has to begin with https://";
+    return QByteArray();
+  }
+
   QNetworkAccessManager manager;
   QNetworkRequest request(url);
   request.setRawHeader("User-Agent", "WoWModelViewer");
@@ -775,7 +817,18 @@ QByteArray ArmoryImporter::getURLData(const QString & inputUrl) const
   QEventLoop eventLoop;
   connect(response, SIGNAL(finished()), &eventLoop, SLOT(quit()));
   connect(response, SIGNAL(error(QNetworkReply::NetworkError)), &eventLoop, SLOT(quit()));
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  connect(&timeout, SIGNAL(timeout()), &eventLoop, SLOT(quit()));
+  timeout.start(ARMORY_TIMEOUT_MS);
   eventLoop.exec();
+
+  if (!response->isFinished())
+  {
+    LOG_ERROR << "Armory: no answer from the proxy within" << ARMORY_TIMEOUT_MS / 1000 << "seconds.";
+    response->abort();
+    return QByteArray();
+  }
 
   auto htmldata = response->readAll(); // Source should be stored here
 

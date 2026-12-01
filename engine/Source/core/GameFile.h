@@ -73,7 +73,7 @@ class _GAMEFILE_API_ GameFile : public Component
     struct chunkHeader
     {
       char magic[4];
-      unsigned __int32 size;
+      unsigned int size;
     };
 
     struct Chunk

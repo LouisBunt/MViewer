@@ -1,5 +1,5 @@
 # wow lib
-include(${CMAKE_SOURCE_DIR}/cmake/common.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
 message(STATUS "Building wow library")
 
@@ -69,6 +69,7 @@ set(headers animated.h
       dbdfile.h
       ddslib.h
       displayable.h
+      FileBounds.h
       FileTreeItem.h
       globalvars.h
       HardDriveFile.h
@@ -86,6 +87,7 @@ set(headers animated.h
       MpqFileProvider.h
       particle.h
       RaceInfos.h
+      RaceMask.h
       RenderTexture.h
       TabardDetails.h
       TextureAnim.h
@@ -97,6 +99,7 @@ set(headers animated.h
       wdc1file.h
       wdc2file.h
       wdc3file.h
+      wdcfield.h
       wmo.h
       WMOFog.h
       WMOGroup.h
@@ -122,7 +125,12 @@ set(NAME wow)
 add_library(${NAME} SHARED ${src} ${headers})
 set_property(TARGET ${NAME} PROPERTY FOLDER "libraries")
 
+if(WIN32)
 target_link_libraries(${NAME} Qt5::Core Qt5::Network Qt5::Xml Qt5::Gui ${extralibs} glu32)
+else()
+# GLU comes with ${extralibs} (use_glew in cmake/linux.cmake).
+target_link_libraries(${NAME} Qt5::Core Qt5::Network Qt5::Xml Qt5::Gui ${extralibs})
+endif()
 add_dependencies(${NAME} casc_static storm)
 
 set(BIN_DIR "${CMAKE_SOURCE_DIR}/bin/")

@@ -383,7 +383,7 @@ QToolButton[role="close"]:hover { background: @danger; color: #ffffff; }
 QToolButton[role="hud"] { background: @raised; border: 1px solid @border; }
 QToolButton[role="tab"] {
   background: transparent; border: none; border-bottom: 2px solid transparent;
-  border-radius: 0; color: @muted; min-height: @hCta; padding: 0 @spPad;
+  border-radius: 0; color: @muted; min-height: @hCta; padding: 0 @spGap;
 }
 QToolButton[role="tab"]:hover   { color: @text; background: @ovHover; }
 QToolButton[role="tab"]:checked { color: @text; border-bottom-color: @accent; background: transparent; }

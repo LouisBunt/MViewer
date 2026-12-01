@@ -38,7 +38,11 @@
 #include "CharacterPanel.h"
 #include "ExportController.h"
 #include "GLHost.h"
+#ifdef Q_OS_LINUX
+#include "LinuxPlatform.h"
+#endif
 #include "MainWindow.h"
+#include "SafeStart.h"
 #include "MVLinkCode.h"
 #include "SourceDialog.h"
 #include "WowheadDressingRoom.h"
@@ -320,6 +324,13 @@ void MenuController::modelChanged()
   if (!character)
     return;
 
+  // The figure the item browser dresses when nothing is loaded: the character used last, so
+  // someone who always works on a female blood elf does not get the orc back each time.
+  if (character->gamefile && character->gamefile->fileDataId() > 0) {
+    QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("itembrowser/mannequin"), character->gamefile->fileDataId());
+  }
+
   // Reflect the model's actual flags rather than whatever was checked for the last one.
   const bool state[] = { character->cd.showUnderwear, character->cd.showEars,
                          character->cd.showHair, character->cd.showFacialHair,
@@ -370,8 +381,13 @@ void MenuController::takeScreenshot()
                                       : QStringLiteral("mviewer");
   const QString suggested = QDir(rememberedDir("dirs/screenshot")).filePath(base + ".png");
 
+#ifdef Q_OS_LINUX
+  const QString path = linuxplatform::saveFileName(   // adds ".png" to a name typed without
+    win_, tr("Screenshot speichern"), suggested, tr("PNG-Bild (*.png);;Alle Dateien (*)"));
+#else
   const QString path = QFileDialog::getSaveFileName(
     win_, tr("Screenshot speichern"), suggested, tr("PNG-Bild (*.png);;Alle Dateien (*)"));
+#endif
   if (path.isEmpty())
     return;
 
@@ -446,15 +462,35 @@ void MenuController::applyPreset(int index)
 // --- item browser -------------------------------------------------------------
 
 // The default display body. 917116 is the male orc the rest of the app already uses as
-// its fallback model, so nothing new has to ship for this.
+// its fallback model, so nothing new has to ship for this. Since 2.0 it is only the fallback:
+// the character loaded last is remembered (modelChanged) and used first.
 static const uint kMannequinFileId = 917116u;
+
+// The most a Wowhead page may weigh before the fetch gives up on it.
+static const qint64 kWowheadMaxBytes = 5 * 1024 * 1024;
 
 WoWModel* MenuController::ensureMannequin()
 {
   if (WoWModel* m = characterModel())
     return m;
 
-  GameFile* f = GAMEDIRECTORY.getFile(kMannequinFileId);
+  GameFile* f = nullptr;
+  {
+    const QSettings settings(QStringLiteral("userSettings/qt-frontend.ini"), QSettings::IniFormat);
+    const uint last = settings.value(QStringLiteral("itembrowser/mannequin"), 0u).toUInt();
+    if (last != 0u && last != kMannequinFileId)
+      f = GAMEDIRECTORY.getFile(last);
+  }
+  if (f) {
+    emit loadFileRequested(f);
+    if (WoWModel* m = characterModel())
+      return m;
+    // The remembered file is no character any more (another client, another listfile):
+    // the orc, as before.
+    trace("mannequin: the remembered figure is not a character -- using the default");
+  }
+
+  f = GAMEDIRECTORY.getFile(kMannequinFileId);
   if (!f) {
     trace("mannequin: default character model not in this client");
     return nullptr;
@@ -544,14 +580,29 @@ std::vector<int> MenuController::fetchWowheadItemIds(const QString& url, QString
     }
   }
 
+  // Only ever Wowhead, and always over https: the address is checked as the QUrl that goes
+  // into the request, not as the text it came from (SafeStart.h).
+  const QUrl target = safestart::wowheadUrlFromInput(url);
+  if (!target.isValid()) {
+    *error = tr("Das ist keine Adresse von wowhead.com.");
+    return ids;
+  }
+
   QNetworkAccessManager net;
-  QNetworkRequest req{QUrl(url)};
+  QNetworkRequest req{target};
   // Wowhead answers a bare Qt user agent with a challenge page rather than the item list.
   req.setHeader(QNetworkRequest::UserAgentHeader,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) betterModelViewer");
   req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
 
   QScopedPointer<QNetworkReply> reply(net.get(req));
+  // An outfit page is a few hundred kilobytes. Anything past the cap is not one, and is not
+  // kept in memory to find that out.
+  connect(reply.data(), &QNetworkReply::downloadProgress, reply.data(),
+          [&reply](qint64 received, qint64) {
+            if (received > kWowheadMaxBytes)
+              reply->abort();
+          });
 
   // Synchronous on purpose: this runs from a modal action and there is nothing useful to
   // do meanwhile. The timer means a silent server never hangs the window.
@@ -568,8 +619,18 @@ std::vector<int> MenuController::fetchWowheadItemIds(const QString& url, QString
     *error = tr("Zeitüberschreitung beim Abruf von Wowhead.");
     return ids;
   }
+  if (reply->bytesAvailable() > kWowheadMaxBytes ||
+      (reply->error() == QNetworkReply::OperationCanceledError)) {
+    *error = tr("Die Antwort von Wowhead war zu groß für eine Outfit-Seite.");
+    return ids;
+  }
   if (reply->error() != QNetworkReply::NoError) {
     *error = tr("Abruf fehlgeschlagen: %1").arg(reply->errorString());
+    return ids;
+  }
+  // Redirects are followed; where they ended has to be Wowhead too.
+  if (!safestart::isWowheadUrl(reply->url())) {
+    *error = tr("Wowhead hat auf eine fremde Adresse umgeleitet.");
     return ids;
   }
 
@@ -683,13 +744,31 @@ void MenuController::startWowheadFetch(const QString& url, const QString& label)
   if (activeReply_)
     activeReply_->abort();
 
-  QNetworkRequest req{QUrl(url)};
+  // Checked as the QUrl that goes into the request (SafeStart.h); http:// and a missing
+  // scheme become https.
+  const QUrl target = safestart::wowheadUrlFromInput(url);
+  if (!target.isValid()) {
+    const QString why = tr("Das ist keine Adresse von wowhead.com.");
+    win_->setPathLabel(why);
+    QMessageBox::warning(win_, label, why);
+    return;
+  }
+
+  QNetworkRequest req{target};
   req.setHeader(QNetworkRequest::UserAgentHeader,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) betterModelViewer");
   req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
 
   QNetworkReply* reply = net_.get(req);
   activeReply_ = reply;
+  // The size cap, as in fetchWowheadItemIds. The flag tells the finished handler that the
+  // abort was this and not the timeout.
+  connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
+    if (received > kWowheadMaxBytes && !reply->property("tooLarge").toBool()) {
+      reply->setProperty("tooLarge", true);
+      reply->abort();
+    }
+  });
   win_->setPathLabel(tr("Wowhead wird abgefragt …"));
   trace("wowhead fetch started: " + url);
 
@@ -704,8 +783,17 @@ void MenuController::startWowheadFetch(const QString& url, const QString& label)
       activeReply_ = nullptr;
     reply->deleteLater();
 
+    if (reply->error() == QNetworkReply::NoError && !safestart::isWowheadUrl(reply->url())) {
+      const QString why = tr("Wowhead hat auf eine fremde Adresse umgeleitet.");
+      trace("wowhead fetch FAILED: redirected to " + reply->url().host());
+      win_->setPathLabel(why);
+      QMessageBox::warning(win_, tr("Wowhead-Import"), why);
+      return;
+    }
     if (reply->error() != QNetworkReply::NoError) {
-      const QString why = reply->error() == QNetworkReply::OperationCanceledError
+      const QString why = reply->property("tooLarge").toBool()
+        ? tr("Die Antwort von Wowhead war zu groß für eine Outfit-Seite.")
+        : reply->error() == QNetworkReply::OperationCanceledError
         ? tr("Zeitüberschreitung beim Abruf von Wowhead.")
         : tr("Abruf fehlgeschlagen: %1").arg(reply->errorString());
       trace("wowhead fetch FAILED: " + why);
@@ -858,6 +946,34 @@ void MenuController::showSet(int setId, bool keepEquipment)
     : tr("Set: %1 — %2 Teile").arg(row[0]).arg(applied));
 }
 
+void MenuController::showPieces(const QVector<catalog::Piece>& pieces, bool keep,
+                                const QString& title)
+{
+  WoWModel* m = ensureMannequin();
+  if (!m) {
+    QMessageBox::warning(win_, tr("Set anzeigen"),
+                         tr("Es konnte keine Figur geladen werden, auf der das Set "
+                            "dargestellt werden kann."));
+    return;
+  }
+
+  // One refresh for the whole set, and one notice that says what did not fit (the status
+  // bar, wired in main). equipBatch takes the rest off itself when keep is false -- but not
+  // when none of the pieces can be put on, so the figure is never left bare by a set that
+  // does not apply to it.
+  std::vector<EquipRequest> requests;
+  requests.reserve((size_t)pieces.size());
+  for (const catalog::Piece& p : pieces)
+    if (p.itemId > 0)
+      requests.push_back({ p.itemId, p.modifierId });
+  win_->characterPanel()->equipBatch(requests, keep);
+  modelChanged();
+  if (!title.isEmpty())
+    win_->setPathLabel(title);
+  trace(QString("set applied: %1 (%2 pieces, keep=%3)")
+          .arg(title).arg(pieces.size()).arg(keep ? 1 : 0));
+}
+
 void MenuController::toggleGrid()
 {
   const bool on = !host_->gridVisible();
@@ -911,9 +1027,15 @@ void MenuController::saveCharacterFile(bool equipmentOnly)
 
   const QString base = QFileInfo(m->name()).baseName();
   const QString suggested = QDir(rememberedDir("dirs/character")).filePath(base + ".chr");
+#ifdef Q_OS_LINUX
+  const QString path = linuxplatform::saveFileName(   // adds ".chr" to a name typed without
+    win_, equipmentOnly ? tr("Ausrüstung speichern") : tr("Charakter speichern"),
+    suggested, tr(kCharFilter));
+#else
   const QString path = QFileDialog::getSaveFileName(
     win_, equipmentOnly ? tr("Ausrüstung speichern") : tr("Charakter speichern"),
     suggested, tr(kCharFilter));
+#endif
   if (path.isEmpty())
     return;
 
@@ -1710,6 +1832,15 @@ void MenuController::importNpcFromUrl()
                                     : tr("NPC geladen: %1").arg(name));
 }
 
+// The unavailable case is common enough to name: a Wowhead page can hand back a display id
+// from a newer (or PTR) build, which the local data has no model for.
+static QString npcUnavailableText()
+{
+  return MenuController::tr("Dieser NPC lässt sich nicht anzeigen. Sein Modell steckt nicht "
+                            "in den geladenen Spieldaten -- meist heißt das, der NPC stammt "
+                            "aus einem neueren Patch.");
+}
+
 bool MenuController::loadNpc(int creatureId, QString* error)
 {
   sqlResult r = GAMEDATABASE.sqlQuery(
@@ -1731,11 +1862,7 @@ bool MenuController::loadNpc(int creatureId, QString* error)
   const int modelFileId = r.values[0][0].toInt();
   const int extraId = r.values[0][4].toInt();
 
-  // The unavailable case is common enough to name: a Wowhead page can hand back a
-  // display id from a newer (or PTR) build, which the local data has no model for.
-  const QString unavailable =
-    tr("Dieser NPC lässt sich nicht anzeigen. Sein Modell steckt nicht in den geladenen "
-       "Spieldaten -- meist heißt das, der NPC stammt aus einem neueren Patch.");
+  const QString unavailable = npcUnavailableText();
 
   if (extraId == 0) {
     // A plain creature: its own M2, skinned by the display info's texture variations.
@@ -1764,56 +1891,218 @@ bool MenuController::loadNpc(int creatureId, QString* error)
     return true;
   }
 
-  // An "extended" NPC is a dressed-up character model: race customization plus item
-  // display ids per slot.
-  GameFile* f = GAMEDIRECTORY.getFile((uint)RaceInfos::getHDModelForFileID(modelFileId));
-  if (!f) {
-    *error = unavailable;
+  // An "extended" NPC is a dressed-up character model.
+  const QString err = showCharacterNpc(r.values[0][5].toInt(), creatureId);
+  if (!err.isEmpty()) {
+    *error = err;
     return false;
   }
+  return true;
+}
+
+QString MenuController::showCharacterNpc(int displayId, int creatureId)
+{
+  const QString unavailable = npcUnavailableText();
+
+  sqlResult disp = GAMEDATABASE.sqlQuery(
+    QString("SELECT CreatureDisplayInfo.ExtendedDisplayInfoID, CreatureModelData.FileDataID "
+            "FROM CreatureDisplayInfo "
+            "LEFT JOIN CreatureModelData ON CreatureModelData.ID = CreatureDisplayInfo.ModelID "
+            "WHERE CreatureDisplayInfo.ID = %1").arg(displayId));
+  if (!disp.valid || disp.empty())
+    return unavailable;
+  const int extraId = disp.values[0][0].toInt();
+  const int creatureModelFile = disp.values[0][1].toInt();
+  if (extraId == 0)
+    return tr("Dieser NPC hat ein eigenes Kreaturenmodell, kein Charaktermodell.");
+
+  // CreatureDisplayInfoExtra says who wears the outfit. Since 9.0 that is all it says
+  // besides the baked texture: the customization choices are in CreatureDisplayInfoOption.
+  int race = -1;
+  int sex = -1;
+  int classId = 0;
+  int bakeMaterial = 0;
+  sqlResult extra = GAMEDATABASE.sqlQuery(
+    QString("SELECT DisplayRaceID, DisplaySexID, DisplayClassID, HDBakeMaterialResourcesID, "
+            "BakeMaterialResourcesID FROM CreatureDisplayInfoExtra WHERE ID = %1").arg(extraId));
+  if (extra.valid && !extra.empty()) {
+    race = extra.values[0][0].toInt();
+    sex = extra.values[0][1].toInt();
+    classId = extra.values[0][2].toInt();
+    // Older rows carry two bakes, one for the low-poly model of their time and one for the
+    // HD model; only the HD model exists now. Newer rows fill BakeMaterialResourcesID only,
+    // and that is then the bake for the HD model.
+    bakeMaterial = extra.values[0][3].toInt();
+    if (bakeMaterial <= 0)
+      bakeMaterial = extra.values[0][4].toInt();
+  }
+
+  // The race model, not the display's own model file: that one can be the race model of a
+  // race that shares its M2 (or the old low-poly one), and the race decides the texture
+  // layout and which customization options exist.
+  int modelFile = (race > 0 && sex >= 0) ? RaceInfos::getFileIDForRaceSex(race, sex) : -1;
+  if (modelFile <= 0 && creatureModelFile > 0)
+    modelFile = RaceInfos::getHDModelForFileID(creatureModelFile);
+  GameFile* f = (modelFile > 0) ? GAMEDIRECTORY.getFile((uint)modelFile) : nullptr;
+  if (!f)
+    return unavailable;
   emit loadFileRequested(f);
 
   WoWModel* m = characterModel();
-  if (!m) {
-    *error = tr("Das Modell dieses NPCs ist kein Charaktermodell -- Anpassung und "
-                "Ausrüstung lassen sich nicht anwenden.");
-    return false;
+  if (!m)
+    return tr("Das Modell dieses NPCs ist kein Charaktermodell -- Anpassung und "
+              "Ausrüstung lassen sich nicht anwenden.");
+
+  // Races sharing one M2 resolve to the first of them on load; the same correction as the
+  // armory import, or the choices of a Mag'har or a Gilnean find no option to belong to.
+  RaceInfos wanted;
+  if (race > 0 && RaceInfos::getRaceInfosForRaceSex(race, sex, wanted) &&
+      m->infos.raceID != race) {
+    m->infos = wanted;
+    m->cd.rebuildCustomizationMap(m);
+    m->cd.reset(m);
+    m->cd.showFeet = wanted.barefeet;
   }
 
-  sqlResult extra = GAMEDATABASE.sqlQuery(
-    QString("SELECT Skin, Face, HairStyle, HairColor, FacialHair "
-            "FROM CreatureDisplayInfoExtra WHERE ID = %1").arg(extraId));
-  if (extra.valid && !extra.empty()) {
-    m->cd.set(CharDetails::SKIN_COLOR, extra.values[0][0].toInt());
-    m->cd.set(CharDetails::FACE, extra.values[0][1].toInt());
-    m->cd.set(CharDetails::FACIAL_CUSTOMIZATION_STYLE, extra.values[0][2].toInt());
-    m->cd.set(CharDetails::FACIAL_CUSTOMIZATION_COLOR, extra.values[0][3].toInt());
-    m->cd.set(CharDetails::ADDITIONAL_FACIAL_CUSTOMIZATION, extra.values[0][4].toInt());
-  }
+  // Demon hunter horns, blindfolds and tattoos are choices only a demon hunter is offered.
+  if (classId == CLASS_DEMONHUNTER &&
+      (m->infos.raceID == RACE_NIGHTELF || m->infos.raceID == RACE_BLOODELF))
+    m->cd.setDemonHunterMode(true);
 
+  sqlResult opts = GAMEDATABASE.sqlQuery(
+    QString("SELECT ChrCustomizationOptionID, ChrCustomizationChoiceID "
+            "FROM CreatureDisplayInfoOption WHERE CreatureDisplayInfoExtraID = %1 "
+            "ORDER BY ID").arg(extraId));
+  std::vector<std::pair<unsigned int, unsigned int>> choices;
+  const size_t listed = opts.valid ? opts.values.size() : 0;
+  if (opts.valid)
+    for (const auto& row : opts.values)
+      if (m->cd.hasOption(row[0].toUInt()))
+        choices.emplace_back(row[0].toUInt(), row[1].toUInt());
+  // Twice, as in applyCharInfos(): colour options are linked to their parent and only
+  // resolve once the partner holds its final value.
+  for (int pass = 0; pass < 2; ++pass)
+    for (const auto& c : choices)
+      m->cd.set(c.first, c.second);
+
+  // NpcModelItemSlotDisplayInfo.ItemSlot is its own numbering, not CharSlots.
+  static const std::map<int, CharSlots> kSlotMap = {
+    { 0, CS_HEAD }, { 1, CS_SHOULDER }, { 2, CS_SHIRT }, { 3, CS_CHEST },
+    { 4, CS_BELT }, { 5, CS_PANTS },    { 6, CS_BOOTS }, { 7, CS_BRACERS },
+    { 8, CS_GLOVES }, { 9, CS_TABARD }, { 10, CS_CAPE }
+  };
+  int worn = 0;
+  // Only displays that bring something: a model, a texture, a geoset or the hiding of hair
+  // under a helmet. Display 224 and thousands of others like it are all zeros; worn, they
+  // were "pieces" nobody could see, and an empty tabard switched on the tabard geoset
+  // without a texture (a grey plate on a Dracthyr).
   sqlResult gear = GAMEDATABASE.sqlQuery(
-    QString("SELECT ItemDisplayInfoID, ItemSlot FROM NpcModelItemSlotDisplayInfo "
-            "WHERE NpcModelID = %1").arg(extraId));
-  if (gear.valid && !gear.empty()) {
-    // NpcModelItemSlotDisplayInfo.ItemSlot is its own numbering, not CharSlots.
-    static const std::map<int, CharSlots> kSlotMap = {
-      { 0, CS_HEAD }, { 1, CS_SHOULDER }, { 2, CS_SHIRT }, { 3, CS_CHEST },
-      { 4, CS_BELT }, { 5, CS_PANTS },    { 6, CS_BOOTS }, { 7, CS_BRACERS },
-      { 8, CS_GLOVES }, { 9, CS_TABARD }, { 10, CS_CAPE }
-    };
-    for (size_t i = 0; i < gear.values.size(); ++i) {
-      const auto slot = kSlotMap.find(gear.values[i][1].toInt());
-      if (slot == kSlotMap.end())
+    QString("SELECT n.ItemDisplayInfoID, n.ItemSlot FROM NpcModelItemSlotDisplayInfo n "
+            "JOIN ItemDisplayInfo d ON d.ID = n.ItemDisplayInfoID "
+            "WHERE n.NpcModelID = %1 AND (d.ModelResourcesID1 <> 0 OR d.ModelResourcesID2 <> 0 "
+            "OR d.ModelMaterialResourcesID1 <> 0 OR d.ModelMaterialResourcesID2 <> 0 "
+            "OR d.GeosetGroup1 <> 0 OR d.GeosetGroup2 <> 0 OR d.GeosetGroup3 <> 0 "
+            "OR d.GeosetGroup4 <> 0 OR d.GeosetGroup5 <> 0 OR d.GeosetGroup6 <> 0 "
+            "OR d.AttachmentGeosetGroup1 <> 0 OR d.AttachmentGeosetGroup2 <> 0 "
+            "OR d.AttachmentGeosetGroup3 <> 0 OR d.AttachmentGeosetGroup4 <> 0 "
+            "OR d.AttachmentGeosetGroup5 <> 0 OR d.AttachmentGeosetGroup6 <> 0 "
+            "OR d.HelmetGeosetVis1 <> 0 OR d.HelmetGeosetVis2 <> 0 "
+            "OR EXISTS (SELECT 1 FROM ItemDisplayInfoMaterialRes m "
+            "WHERE m.ItemDisplayInfoID = d.ID))").arg(extraId));
+  if (gear.valid) {
+    for (const auto& row : gear.values) {
+      const auto slot = kSlotMap.find(row[1].toInt());
+      const int itemDisplay = row[0].toInt();
+      if (slot == kSlotMap.end() || itemDisplay <= 0)
         continue;
-      if (WoWItem* item = m->getItem(slot->second))
-        item->setDisplayId(gear.values[i][0].toInt());
+      if (WoWItem* item = m->getItem(slot->second)) {
+        item->setDisplayId(itemDisplay);
+        ++worn;
+      }
+    }
+  }
+
+  // The weapons are items of the creature, not of its display.
+  if (creatureId > 0) {
+    sqlResult hands = GAMEDATABASE.sqlQuery(
+      QString("SELECT AlwaysItem1, AlwaysItem2, AlwaysItem3 FROM Creature WHERE ID = %1")
+        .arg(creatureId));
+    if (hands.valid && !hands.empty()) {
+      const CharSlots handSlots[2] = { CS_HAND_RIGHT, CS_HAND_LEFT };
+      bool armed = false;
+      for (int i = 0; i < 2; ++i) {
+        const int itemId = hands.values[0][i].toInt();
+        if (itemId <= 0)
+          continue;
+        if (WoWItem* item = m->getItem(handSlots[i])) {
+          item->setId(itemId);
+          ++worn;
+          armed = true;
+        }
+      }
+      // The ranged weapon is in a hand only when there is no melee weapon to show. A bow
+      // (InventoryType 15) is held in the left hand, guns, crossbows, wands and thrown
+      // weapons in the right.
+      const int rangedId = hands.values[0][2].toInt();
+      if (!armed && rangedId > 0) {
+        sqlResult kind = GAMEDATABASE.sqlQuery(
+          QString("SELECT InventoryType FROM Item WHERE ID = %1").arg(rangedId));
+        const bool bow = kind.valid && !kind.empty() && kind.values[0][0].toInt() == 15;
+        if (WoWItem* item = m->getItem(bow ? CS_HAND_LEFT : CS_HAND_RIGHT)) {
+          item->setId(rangedId);
+          ++worn;
+        }
+      }
+    }
+  }
+
+  // Last: choosing an option or an item drops the bake again (CharDetails::setNpcBake).
+  if (bakeMaterial > 0) {
+    sqlResult tex = GAMEDATABASE.sqlQuery(
+      QString("SELECT FileDataID FROM TextureFileData WHERE MaterialResourcesID = %1")
+        .arg(bakeMaterial));
+    if (tex.valid && !tex.empty()) {
+      const int bakeFile = tex.values[0][0].toInt();
+      if (bakeFile > 0 && GAMEDIRECTORY.getFile((uint)bakeFile))
+        m->cd.setNpcBake((uint)bakeFile);
     }
   }
 
   m->cd.isNPC = true;
   m->refresh();
+  // Before refresh(): the panel offers these pieces back once one is taken off.
+  win_->characterPanel()->rememberNpcOutfit();
   win_->characterPanel()->refresh();
-  return true;
+  modelChanged();
+  int notTaken = 0;
+  for (const auto& c : choices)
+    if (m->cd.get(c.first) != c.second)
+      ++notTaken;
+  trace(QString("character npc: display %1 extra %2 race %3 sex %4 class %5 -> %6 of %7 "
+                "choices (%8 not taken), %9 items, bake %10")
+          .arg(displayId).arg(extraId).arg(race).arg(sex).arg(classId)
+          .arg(choices.size()).arg(listed).arg(notTaken).arg(worn).arg(m->cd.npcBake()));
+
+  // Last, because a match replaces the model and deletes `m`: an orc NPC standing upright
+  // needs the variant MODEL (see applyCharInfos()). The swap carries choices and equipment
+  // across through a character file, which knows nothing of the bake.
+  const uint bakeFile = m->cd.npcBake();
+  std::vector<uint> choiceIds;
+  choiceIds.reserve(choices.size());
+  for (const auto& c : choices)
+    choiceIds.push_back(c.second);
+  win_->characterPanel()->applyPostureFor(choiceIds);
+  WoWModel* now = characterModel();
+  if (now && now != m) {
+    // The new model came with a new panel state; the outfit it carries is the NPC's.
+    now->cd.isNPC = true;
+    if (bakeFile != 0)
+      now->cd.setNpcBake(bakeFile);
+    now->refresh();
+    win_->characterPanel()->rememberNpcOutfit();
+    win_->characterPanel()->refresh();
+  }
+  return QString();
 }
 
 // --- Export / Hilfe ----------------------------------------------------------
@@ -1950,7 +2239,13 @@ void MenuController::about()
 QString MenuController::rememberedDir(const char* key) const
 {
   QSettings settings(QString::fromLatin1(kSettingsFile), QSettings::IniFormat);
+#ifdef Q_OS_LINUX
+  // Never empty on Linux: an empty folder means the working directory, which is the
+  // program's own data folder there.
+  return linuxplatform::dialogFolder(settings.value(QString::fromLatin1(key)).toString());
+#else
   return settings.value(QString::fromLatin1(key)).toString();
+#endif
 }
 
 void MenuController::rememberDir(const char* key, const QString& path)

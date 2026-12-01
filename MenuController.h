@@ -7,6 +7,9 @@
 #include <QString>
 #include <vector>
 
+#include <QVector>
+
+#include "Catalog.h"
 #include "GameSource.h"
 
 class CharInfos;
@@ -104,6 +107,13 @@ public:
   // loadCharacterFile, loadLook and the --look flag.
   QString loadCharacterFrom(const QString& path);
 
+  // Shows an NPC whose display is a character model (CreatureDisplayInfo with an
+  // ExtendedDisplayInfoID): the race model with the NPC's customization choices, its
+  // equipment, the weapons the creature always holds (creatureId 0: none) and the game's
+  // baked body texture. The one implementation behind the NPC browser, --npc and the
+  // Wowhead NPC import. Empty return means it worked, otherwise the reason.
+  QString showCharacterNpc(int displayId, int creatureId);
+
   // The .chr file dialogs. Public because the character tab offers the same two
   // buttons; both entry points run the identical code rather than a second copy.
   void loadCharacter() { loadCharacterFile(false); }
@@ -182,6 +192,10 @@ public slots:
   // with a note rather than showing nothing.
   void showItem(int itemId, bool standalone);
   void showSet(int setId, bool keepEquipment);
+  // From the item browser (2.0): a whole set, resolved to one piece per slot with the tint of
+  // the chosen variant, put on in one go (CharacterPanel::equipBatch). keep leaves what is
+  // worn; otherwise the set replaces it. title names the set in the title bar.
+  void showPieces(const QVector<catalog::Piece>& pieces, bool keep, const QString& title);
 
   // Item ids out of a Wowhead outfit or transmog-set page. Those are rendered
   // server-side, so the list is simply in the HTML. Empty with `error` set on failure.
@@ -202,8 +216,7 @@ public slots:
 private:
 
   // Load the creature behind a Creature.ID, including its extended display info
-  // (NPCs that are really dressed-up character models). Ported from
-  // ModelViewer::LoadNPC.
+  // (NPCs that are really dressed-up character models, see showCharacterNpc()).
   bool loadNpc(int creatureId, QString* error);
 
   WoWModel* characterModel() const;

@@ -24,6 +24,10 @@ struct LayoutSize {
   int width, height;
 };
 
+// The region that covers the whole texture. A layer 0 component in it is the base image
+// the other layers are drawn on.
+constexpr int LAYOUT_BASE_REGION = -1;
+
 struct CharTextureComponent
 {
   GameFile * file;

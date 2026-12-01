@@ -1,0 +1,68 @@
+#!/bin/sh
+# Entry point of the MViewer AppImage: starts the program from the program folder inside the
+# image. Nothing is put into the environment -- the bundled libraries are found through
+# their run paths and Qt's plugins through qt.conf, so a program started from MViewer would
+# not inherit any of it.
+#
+# Two options are answered here instead of being passed on, because only the image knows
+# where it lies:
+#   --install-menu-entry   adds MViewer to the desktop's application menu (for this user)
+#   --remove-menu-entry    takes it out again
+
+here="$(dirname "$(readlink -f "$0")")"
+
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+entry="$data_home/applications/mviewer.desktop"
+icon_sizes="16 24 32 48 512"
+
+remove_menu_entry() {
+  rm -f "$entry"
+  for size in $icon_sizes; do
+    rm -f "$data_home/icons/hicolor/${size}x${size}/apps/mviewer.png"
+  done
+}
+
+case "${1-}" in
+  --install-menu-entry)
+    if [ -z "${APPIMAGE-}" ] || [ ! -f "$APPIMAGE" ]; then
+      echo "MViewer: --install-menu-entry geht nur aus der AppImage-Datei heraus." >&2
+      exit 1
+    fi
+    # Exec is a quoted string in a desktop entry, so spaces are fine and % is doubled. The
+    # characters that need escaping inside the quotes are escaped differently by different
+    # desktops; a path with one of them gets no entry rather than a broken one.
+    case "$APPIMAGE" in
+      *[\\\"\`\$]*)
+        echo "MViewer: Der Pfad der AppImage-Datei enthält ein Zeichen (\\ \" \` \$), das ein" >&2
+        echo "Menüeintrag nicht sicher wiedergeben kann. Bitte die Datei umbenennen oder verschieben." >&2
+        exit 1
+        ;;
+    esac
+    remove_menu_entry
+    mkdir -p "$data_home/applications" || exit 1
+    for size in $icon_sizes; do
+      mkdir -p "$data_home/icons/hicolor/${size}x${size}/apps" \
+        && cp "$here/usr/share/icons/hicolor/${size}x${size}/apps/mviewer.png" \
+              "$data_home/icons/hicolor/${size}x${size}/apps/mviewer.png" || exit 1
+    done
+    # | and & are escaped because the path passes through sed as a replacement text.
+    exec_path="$(printf '%s' "$APPIMAGE" | sed -e 's/%/%%/g' -e 's/[|&]/\\&/g')"
+    sed -e "s|^Exec=.*|Exec=\"$exec_path\"|" "$here/mviewer.desktop" > "$entry" || exit 1
+    # TryExec hides the entry when the file is gone.
+    printf 'TryExec=%s\n' "$APPIMAGE" >> "$entry"
+    # So that menus notice without a new login; neither tool has to exist.
+    touch "$data_home/icons/hicolor" 2> /dev/null
+    update-desktop-database "$data_home/applications" > /dev/null 2>&1
+    echo "MViewer steht jetzt im Anwendungsmenü ($entry)."
+    echo "Wird die AppImage-Datei verschoben, diesen Aufruf einfach wiederholen."
+    exit 0
+    ;;
+  --remove-menu-entry)
+    remove_menu_entry
+    update-desktop-database "$data_home/applications" > /dev/null 2>&1
+    echo "Der Menüeintrag von MViewer ist entfernt."
+    exit 0
+    ;;
+esac
+
+exec "$here/usr/lib/mviewer/MViewer" "$@"

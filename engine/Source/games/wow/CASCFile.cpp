@@ -13,8 +13,11 @@
 #include "CascLib.h"
 
 #include "CASCChunks.h"
+#include "FileBounds.h"
 #include "Game.h"
 #include "logger/Logger.h"
+
+#include <QByteArray>
 // #define DEBUG_READ
 
 std::vector<std::string> KNOWN_CHUNKS =
@@ -105,9 +108,9 @@ size_t CASCFile::read(void* dest, size_t bytes)
   }
   else
   {
-    unsigned long result = 0;
+    DWORD result = 0;
     if (!CascReadFile(m_handle, dest, bytes, &result))
-      LOG_ERROR << "Reading" << filepath << "failed." << "Error" << GetLastError();
+      LOG_ERROR << "Reading" << filepath << "failed." << "Error" << GetCascError();
 
     return result;
   }
@@ -122,7 +125,7 @@ void CASCFile::seek(size_t offset)
   else
   {
     if (CascSetFilePointer(m_handle, offset, 0, FILE_BEGIN) == CASC_INVALID_POS)
-      LOG_ERROR << "Seek in file" << filepath << "to position" << offset << "failed. Error" << GetLastError();
+      LOG_ERROR << "Seek in file" << filepath << "to position" << offset << "failed. Error" << GetCascError();
   }
 }
 
@@ -133,7 +136,7 @@ bool  CASCFile::openFile()
   {
     return true;
   }
-  LOG_ERROR << "Opening" << filepath << "(ID:" << m_fileDataId << ")" << "failed." << "Error" << GetLastError();
+  LOG_ERROR << "Opening" << filepath << "(ID:" << m_fileDataId << ")" << "failed." << "Error" << GetCascError();
   return false;
 }
 
@@ -154,7 +157,7 @@ bool CASCFile::getFileSize(unsigned long long & s)
     s = CascGetFileSize(m_handle, 0);
   
     if (s == CASC_INVALID_SIZE)
-      LOG_ERROR << "Opening" << filepath << "failed." << "Error" << GetLastError();
+      LOG_ERROR << "Opening" << filepath << "failed." << "Error" << GetCascError();
     else
       result = true;
   }
@@ -164,10 +167,10 @@ bool CASCFile::getFileSize(unsigned long long & s)
 
 unsigned long CASCFile::readFile()
 {
-  unsigned long result = 0;
+  DWORD result = 0;
   
   if (!CascReadFile(m_handle, buffer, size, &result))
-    LOG_ERROR << "Reading" << filepath << "failed." << "Error" << GetLastError();
+    LOG_ERROR << "Reading" << filepath << "failed." << "Error" << GetCascError();
   
   return result;
 }
@@ -179,17 +182,43 @@ void CASCFile::doPostOpenOperation()
     chunkHeader chunkHead;
     memcpy(&chunkHead, buffer, sizeof(chunkHeader));
     std::string magic = std::string(chunkHead.magic, 4);
+    // A chunk keeps its start and its size in 32 bits, and so does the walk below: a file
+    // beyond that is not read as chunks at all.
+    // The first chunk's size is not asked about here. It used to be: a first chunk claiming
+    // more than the file holds -- what a cut-off file looks like -- then made the file one
+    // without chunks, and the model reader took its header from eight bytes too early. The
+    // walk below finds that chunk broken like any other, and the file ends up unreadable.
     if (std::find(KNOWN_CHUNKS.begin(), KNOWN_CHUNKS.end(), magic) != KNOWN_CHUNKS.end() 
-        && chunkHead.size <= size)
+        && size <= 0xFFFFFFFFull)
     {
       unsigned int offset = 0;
 
       //LOG_INFO << "Parsing chunks for file" << filepath << "First chunk read :" << magic.c_str();
       while (offset < size)
       {
+        // The file ends inside a chunk header, or a chunk claims more bytes than the file has
+        // left: the list is broken from here on. The chunks before it lie whole inside the
+        // file and are kept; this one is dropped, not cut down to what is left, so whoever
+        // needs it finds it missing. A size taken on trust here used to walk the offset past
+        // the buffer, or wrap it round to the start and never end.
+        if (!inRange(offset, 1, sizeof(chunkHeader), size))
+        {
+          LOG_ERROR << "File" << filepath << "appears to be corrupted: chunk header at" << offset << "runs past the end at" << size;
+          break;
+        }
+
         chunkHeader ChunkHead;
         memcpy(&ChunkHead, buffer + offset, sizeof(chunkHeader));
         offset += sizeof(chunkHeader);
+
+        if (!inRange(offset, ChunkHead.size, 1, size))
+        {
+          // The name is four bytes of a damaged file: written as hex, they cannot put
+          // control characters into the log or end the line early.
+          LOG_ERROR << "File" << filepath << "appears to be corrupted: chunk named" << QByteArray(ChunkHead.magic, 4).toHex().constData()
+                    << "(hex) at" << offset << "claims" << ChunkHead.size << "bytes, the file ends at" << size;
+          break;
+        }
 
         Chunk * chunk = new Chunk();
         chunk->magic = std::string(ChunkHead.magic, 4);
@@ -202,6 +231,11 @@ void CASCFile::doPostOpenOperation()
 
         offset += ChunkHead.size;
       }
+
+      // A file that begins like a chunk list and holds no whole chunk must not be taken for
+      // a file without chunks and read from its first byte.
+      if (chunks.empty())
+        eof = true;
 
       // if there is only one chunk, set it
       if (chunks.size() == 1)

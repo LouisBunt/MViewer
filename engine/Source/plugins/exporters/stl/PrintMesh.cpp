@@ -23,6 +23,7 @@
 #include "PrintMesh.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <istream>
 #include <limits>
@@ -83,6 +84,24 @@ float fitExtent(Triangles& tris, int axis, float sizeMm)
 float fitToHeight(Triangles& tris, float heightMm)
 {
   return fitExtent(tris, 2, heightMm);
+}
+
+void scaleUniform(Triangles& tris, double factor)
+{
+  if (!std::isfinite(factor) || factor <= 0.0)
+    return;
+  // In double: the factor is a ratio of two measured lengths, and rounding it to float first
+  // would put the same error on every vertex -- a bias in the size, not noise.
+  for (Triangle& t : tris)
+    for (int i = 0; i < 3; i++)
+      t.v[i] = glm::vec3(glm::dvec3(t.v[i]) * factor);
+}
+
+void translate(Triangles& tris, glm::vec3 offset)
+{
+  for (Triangle& t : tris)
+    for (int i = 0; i < 3; i++)
+      t.v[i] += offset;
 }
 
 int longestAxis(const Bounds& b)

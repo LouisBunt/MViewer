@@ -543,118 +543,27 @@ ExportTab::ExportTab(ExportController* exporters, GLHost* canvas, QWidget* paren
   });
 
   // --- 3D print ---------------------------------------------------------------
-  // Its own section, not a fifth tab: --tab 0..3 indexes the four, and a "Druck" tab next
-  // to an "Export" tab makes everyone guess. Its own button that sets format and options
-  // itself, like "Als FBX exportieren" on the character tab. Exactly one number is asked of
-  // the player: the printed height. Nozzle, walls, supports and cutting belong to the slicer.
+  // Until 2.0 printing was one number here, the height of the figure. It has its own tab
+  // now ("Druck"): body height, every piece of a set at one scale, sizes against the build
+  // volume, wall thickness, cutting, the hand-over to Formwerk. What is left here is the way
+  // there, for whoever still looks for it in the old place. The plain STL export above and
+  // --export STL,<file> --print-height <mm> still write the figure as before.
   col->addSpacing(6);
   col->addWidget(uikit::sectionLabel(QString::fromUtf8("FÜR DEN 3D-DRUCK")));
 
-  auto* heightRow = new QHBoxLayout;
-  heightRow->setSpacing(6);
-  auto* heightLabel = new QLabel(QString::fromUtf8("Höhe"));
-  heightLabel->setFont(typo::font(typo::Body));
-  heightRow->addWidget(heightLabel);
+  auto* printHint = new QLabel(QString::fromUtf8(
+    "Drucken hat einen eigenen Tab: Körpergröße einmal eintragen, jedes Teil eines Sets in "
+    "einem Maßstab, Größe gegen den Druckraum, Wandstärke, Zerteilen und die Übergabe an "
+    "Formwerk."));
+  printHint->setFont(typo::font(typo::Body));
+  printHint->setWordWrap(true);
+  col->addWidget(printHint);
 
-  printHeight_ = new QSpinBox;
-  printHeight_->setFont(typo::font(typo::Body));
-  // 200 mm is the default because it is the size at which an ordinary FDM printer still
-  // resolves the details and the figure still fits the bed (DRUCK-KONZEPT.md, Stufe 3).
-  printHeight_->setRange(20, 600);
-  printHeight_->setSingleStep(10);
-  printHeight_->setValue(200);
-  printHeight_->setSuffix(QString::fromUtf8(" mm"));
-  heightRow->addWidget(printHeight_, 1);
-
-  for (int preset : {100, 200, 300}) {
-    auto* b = quietButton(QString::number(preset));
-    b->setToolTip(QString::fromUtf8("%1 mm").arg(preset));
-    connect(b, &QPushButton::clicked, this, [this, preset]() { printHeight_->setValue(preset); });
-    heightRow->addWidget(b);
-  }
-  col->addLayout(heightRow);
-
-  printHint_ = new QLabel;
-  printHint_->setFont(typo::font(typo::Body));
-  printHint_->setWordWrap(true);
-  col->addWidget(printHint_);
-
-  // The hint changes with the number: past the Z height of widespread printers the figure
-  // has to be cut, and the place for that is the slicer -- so say so, and offer no cutting
-  // control here.
-  auto updatePrintHint = [this]() {
-    const int mm = printHeight_->value();
-    if (mm > 250)
-      printHint_->setText(QString::fromUtf8("⚠ %1 mm passt auf die meisten Drucker nicht — "
-                                            "im Slicer zerteilen (PrusaSlicer: Taste C).").arg(mm));
-    else
-      printHint_->setText(QString::fromUtf8("Schreibt die Figur so, wie sie hier steht: Pose, "
-                                            "sichtbare Teile, ohne Effektflächen, in Millimetern "
-                                            "auf der Platte. Bei einem einzelnen Teil (Waffe, Schild) "
-                                            "gilt die Zahl für die längste Seite. Dünne Flächen "
-                                            "verdickt erst Blender."));
-  };
-  connect(printHeight_, QOverload<int>::of(&QSpinBox::valueChanged), this, updatePrintHint);
-  updatePrintHint();
-
-  auto* printButton = accentButton(QString::fromUtf8("Für den Druck exportieren"));
-  connect(printButton, &QPushButton::clicked, this, &ExportTab::exportForPrint);
+  auto* printButton = accentButton(QString::fromUtf8("Zum Tab „Druck“"));
+  connect(printButton, &QPushButton::clicked, this, &ExportTab::printTabRequested);
   col->addWidget(printButton);
 
-  printStatus_ = new QLabel;
-  printStatus_->setFont(typo::font(typo::Body));
-  printStatus_->setWordWrap(true);
-  printStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  col->addWidget(printStatus_);
-
   col->addStretch(1);
-}
-
-int ExportTab::stlFormatIndex() const
-{
-  if (!exporters_)
-    return -1;
-  const auto& formats = exporters_->formats();
-  for (size_t i = 0; i < formats.size(); ++i)
-    if (formats[i].label.compare("stl", Qt::CaseInsensitive) == 0 ||
-        formats[i].filter.contains("*.stl", Qt::CaseInsensitive))
-      return (int)i;
-  return -1;
-}
-
-void ExportTab::exportForPrint()
-{
-  if (!exporters_ || !canvas_)
-    return;
-  if (!canvas_->model()) {
-    printStatus_->setText(QString::fromUtf8("Kein Modell geladen."));
-    return;
-  }
-
-  const int stl = stlFormatIndex();
-  if (stl < 0) {
-    printStatus_->setText(QString::fromUtf8("Der STL-Exporter fehlt. Liegt stlexporter.dll im "
-                                            "Ordner \"plugins\" neben der Anwendung?"));
-    return;
-  }
-
-  // Geometry only: an STL carries no skeleton, no weights and no animation. The exporter
-  // reads the pose off the model itself, so nothing else needs switching on.
-  ExportController::Options o;
-  o.mesh = true;
-  o.skeleton = o.skinning = o.animation = false;
-  o.printHeightMm = printHeight_->value();
-  exporters_->setOptions(o);
-
-  const QString err = exporters_->exportModel(canvas_->model(), stl, this);
-  if (!err.isEmpty()) {
-    printStatus_->setText(err);
-    return;
-  }
-  // Empty error AND empty report is a cancelled dialog: nothing happened, say nothing.
-  const QString report = exporters_->lastReport();
-  if (!report.isEmpty())
-    printStatus_->setText(report);
 }
 
 void ExportTab::refreshFormats()

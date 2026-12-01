@@ -8,6 +8,7 @@ build-tests/
 engine/build*/
 engine/bin/
 engine/ThirdParty/fbx_x64/
+engine/ThirdParty/fbx_linux/
 engine/bin_support/wow/listfile.csv
 
 # Local build logs and traces. The phase history lives in the commit messages.

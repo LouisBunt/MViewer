@@ -1,14 +1,39 @@
 # Builds the Windows setup on a GitHub-hosted runner, the way installer/build-setup.ps1 builds it
 # on a developer machine: the engine (engine/) first, then the application, then the payload and
 # the Inno package. The finished MViewer-Setup-<version>.exe is attached to the run as the
-# artifact "MViewer-Setup". A tag v<version> also publishes it as a GitHub release, whether
-# the tag was pushed or made on github.com together with a new release.
+# artifact "MViewer-Setup" (a pull request's as "MViewer-Setup-PR<number>"). A tag v<version>
+# also publishes it as a GitHub release, whether the tag was pushed or made on github.com
+# together with a new release.
 #
 # What the repository does not carry is fetched here:
 #   Qt 5.13.2 msvc2017_64          application, engine and setup front-end
 #   GLEW, libjpeg, libpng          vcpkg; the engine links them, the application links GLEW
 #   FBX SDK 2020.3.9               the FBX exporter, and libfbxsdk.dll in the payload
 #   listfile.csv                   the newest release of wowdev/wow-listfile
+#
+# What goes into the published setup is pinned where it can be:
+#   actions                        by commit, the tag it was taken from as a comment. A tag
+#                                  can be moved to other code afterwards, a commit cannot. To
+#                                  update one: git ls-remote https://github.com/<owner>/<repo>
+#                                  'refs/tags/<tag>*', then replace commit and comment
+#                                  together. Where that prints a second line ending in ^{},
+#                                  the commit is on that line: the tag is an object of its own
+#                                  there, and the first line names the tag, not the code.
+#   FBX SDK                        by the SHA-256 of the installer (FBX_SHA256 below)
+#   Inno Setup                     by version where the runner brings none. The runner's own
+#                                  cannot be chosen from here; another version than the one
+#                                  named below is used all the same and marks the run with a
+#                                  warning.
+#   OpenSSL                        by SHA-256, in installer/stage.ps1
+# Not pinned: the runner image and what it carries (MSVC, CMake, vcpkg, 7-Zip, Inno Setup), the
+# listfile -- the newest one is wanted, and it is data -- and what the Qt action downloads.
+#
+# The release job has a dry run: start the workflow by hand (Actions > Windows build > Run
+# workflow, or `gh workflow run windows-build.yml --ref <branch> -f release_dry_run=true`)
+# with "release_dry_run" ticked. The job then runs on that branch after the build, does
+# everything up to the point of publishing, and prints what a tag would publish instead.
+# It publishes nothing; what triggers a real release is unchanged. A dry run does not cancel
+# the ordinary build of the same branch and is not cancelled by it (see "concurrency").
 name: Windows build
 
 on:
@@ -17,12 +42,20 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_dry_run:
+        description: 'Run the release job without publishing anything (prints what the tag would publish)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-build-${{ github.ref }}
+  # One group per branch or tag, so a newer push replaces the build of an older one. A release
+  # dry run gets a group of its own: started on master right after a merge it would otherwise
+  # cancel the build of that merge, and the next push would cancel the dry run.
+  group: windows-build-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run && '-dry-run' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -30,7 +63,7 @@ jobs:
     name: Design-system lint
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: tools/qss-lint.ps1 -Strict
         shell: pwsh
         run: ./tools/qss-lint.ps1 -Strict
@@ -41,6 +74,11 @@ jobs:
     timeout-minutes: 120
     env:
       FBX_URL: https://damassets.autodesk.net/content/dam/autodesk/www/files/fbx202039_fbxsdk_vs2022_win.exe
+      # SHA-256 of that installer (120,520,384 bytes, as served on 2026-11-30). Autodesk
+      # publishes no checksum for it and can replace the file under the same address, and
+      # libfbxsdk.dll out of it ships in the setup. A different file stops the build; look at
+      # what changed before putting its value here.
+      FBX_SHA256: b1db4330d327c8983c237d8fea605fd9447e28e9d0d6e08139d87d6a86c1c987
       LISTFILE_URL: https://github.com/wowdev/wow-listfile/releases/latest/download/community-listfile.csv
       # vcpkg's own binary cache, kept between runs by the cache steps below. Without it every
       # run compiles libjpeg-turbo, libpng, zlib and GLEW from source again.
@@ -49,10 +87,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Qt 5.13.2 (msvc2017_64)
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: 5.13.2
           host: windows
@@ -72,7 +110,7 @@ jobs:
 
       - name: Restore the vcpkg cache
         id: vcpkg-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: vcpkg-cache
           key: vcpkg-${{ runner.os }}-glew-jpeg-png-v1
@@ -88,7 +126,7 @@ jobs:
       # the compiled packages away with it.
       - name: Save the vcpkg cache
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: vcpkg-cache
           key: vcpkg-${{ runner.os }}-glew-jpeg-png-v1
@@ -98,6 +136,11 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP "fbxsdk.exe"
           curl.exe -fsSL --retry 3 -o $exe $env:FBX_URL
           if ($LASTEXITCODE -ne 0) { throw "FBX SDK download failed" }
+          # Before anything is unpacked from it.
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne $env:FBX_SHA256) {
+            throw "FBX SDK: the download has SHA-256 $sha, expected $env:FBX_SHA256"
+          }
           # The installer is an NSIS package. 7-Zip unpacks it without running it, so there is
           # no licence page waiting for a click; only the headers and the x64 release libraries.
           $sdk = Join-Path $env:RUNNER_TEMP "fbxsdk"
@@ -118,6 +161,9 @@ jobs:
           curl.exe -fsSL --retry 3 -o $out $env:LISTFILE_URL
           if ($LASTEXITCODE -ne 0) { throw "listfile download failed" }
           "listfile.csv: {0:N1} MB" -f ((Get-Item $out).Length / 1MB)
+          # Whatever was newest goes into the setup. Not compared with anything, only written
+          # to the log, so that a setup can be traced back to the list it carries.
+          "listfile.csv: SHA-256 {0}" -f (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 
       - name: Configure the engine
         run: |
@@ -154,12 +200,26 @@ jobs:
           if (-not (Test-Path "$crt\msvcp140.dll")) { throw "VC++ runtime not found under $crt" }
           "VC_REDIST=$crt" >> $env:GITHUB_ENV
 
+          # The Inno Setup the setup is meant to be compiled with: what windows-2022 brings at
+          # the time of writing.
+          $innoWant = "6.7.1"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
+            # Only when the runner image has none: the same compiler then, and not whatever
+            # is newest on the day of a release.
+            choco install innosetup "--version=$innoWant" -y --no-progress
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed" }
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          $innoHave = "$((Get-Item $iscc).VersionInfo.ProductVersion)".Trim()
+          "Inno Setup $innoHave"
+          # The image's own Inno Setup is used before choco is asked, and the image changes
+          # without notice. Stopping the build for it would stop every pull request that day, so
+          # it is a warning on the run's page: the setup was compiled, but not with the
+          # compiler it was last checked with. (A fourth number, as in 6.7.1.0, is the same.)
+          if ($innoHave -ne $innoWant -and -not $innoHave.StartsWith("$innoWant.")) {
+            "::warning title=Inno Setup::The setup is compiled with Inno Setup '$innoHave', the workflow expects $innoWant. Look at the setup, then update innoWant in windows-build.yml."
+          }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Stage the payload
@@ -171,9 +231,12 @@ jobs:
         run: ./installer/build-setup.ps1 -SkipStage -QtDir $env:QT_DIR -VcRedist $env:VC_REDIST -Iscc $env:ISCC
 
       - name: Upload the setup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: MViewer-Setup
+          # "MViewer-Setup" is the artifact the release job publishes. A pull request's setup
+          # is built from code that is not in master yet, so it is filed under another name
+          # and cannot be mistaken for that one in the list of a run's artifacts.
+          name: ${{ github.event_name == 'pull_request' && format('MViewer-Setup-PR{0}', github.event.pull_request.number) || 'MViewer-Setup' }}
           path: installer/dist/MViewer-Setup-*.exe
           if-no-files-found: error
           # Already LZMA-compressed by Inno; zipping it again only costs time.
@@ -188,18 +251,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
   release:
-    name: Publish the release
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run && 'Release dry run (publishes nothing)' || 'Publish the release' }}
     # Only for a version tag. The setup is the one the job above built from that tag, and the
     # notes are installer/RELEASE-<version>.md from the same commit.
-    if: startsWith(github.ref, 'refs/tags/v')
+    #
+    # Or as a dry run, started by hand with "release_dry_run" ticked: the same steps on any
+    # branch, stopping short of the publishing. Otherwise this job only ever runs for a tag,
+    # and a mistake in it would first show on the day of a release.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_dry_run)
     needs: [qss-lint, setup]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: MViewer-Setup
           path: dist
@@ -208,8 +275,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          # "true" only for a run started by hand with the box ticked. A tag cannot set it.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          if [ "$DRY_RUN" = true ]; then
+            # A branch has no version in its name. The setup's file name carries the one it
+            # was built as, and from here on everything runs as it will for the tag v<that>.
+            found=$(find dist -maxdepth 1 -name 'MViewer-Setup-*.exe' | sort | head -n 1)
+            [ -n "$found" ] || { echo "dry run: no MViewer-Setup-*.exe in the artifact"; exit 1; }
+            version="${found#dist/MViewer-Setup-}"
+            version="${version%.exe}"
+          fi
           setup="dist/MViewer-Setup-$version.exe"
           notes="installer/RELEASE-$version.md"
           [ -f "$setup" ] || { echo "no $setup -- does the tag match MyAppVersion?"; exit 1; }
@@ -226,6 +303,24 @@ jobs:
             echo "    SHA-256  $hash"
           } > "$RUNNER_TEMP/notes.md"
           title="MViewer $version"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: nothing is published. The tag v$version would publish"
+            echo "  title   $title"
+            echo "  setup   $setup"
+            echo "  notes   from $notes:"
+            echo "----------------------------------------------------------------"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "----------------------------------------------------------------"
+            if gh release view "v$version" > /dev/null 2>&1; then
+              echo "A release v$version exists already; the tag would replace its setup, title and notes."
+            else
+              echo "There is no release v$version yet; the tag would create it."
+            fi
+            # The same text on the run's summary page, where it is rendered the way the
+            # release page will render it.
+            { echo "## Release dry run: $title"; echo; cat "$RUNNER_TEMP/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             # Made by hand on github.com -- the only way to create a tag there is to publish a
             # release with it. It gets the same setup, title and notes as a pushed tag would.

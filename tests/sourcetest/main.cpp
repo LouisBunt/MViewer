@@ -181,6 +181,24 @@ void testArguments(const QString& root)
   CHECK(a.online);
   CHECK(!a.notes.isEmpty());
 
+  // --cache names a folder that already holds other things: the cache gets its own subfolder
+  // in it, as it does when the same folder is picked in the dialog. This is the route a
+  // shortcut or a script takes, and it used to take the folder over as it was.
+  const QString photos = root + "/Fotos";
+  touch(photos + "/urlaub.jpg");
+  GameSource fromArgs = gamesource::applyArguments(
+    GameSource(), parseArguments({"--online", "--cache", photos}));
+  CHECK(fromArgs.cacheDir == QDir::cleanPath(photos + "/MViewer-Cache"));
+  // A folder that does not exist yet, and an empty one, are used as they are.
+  fromArgs = gamesource::applyArguments(
+    GameSource(), parseArguments({"--online", "--cache", root + "/neu/cache"}));
+  CHECK(fromArgs.cacheDir == QDir::cleanPath(root + "/neu/cache"));
+  CHECK(!QDir(root + "/neu").exists());              // resolving the path creates nothing
+  QDir().mkpath(root + "/leer");
+  fromArgs = gamesource::applyArguments(
+    GameSource(), parseArguments({"--online", "--cache", root + "/leer"}));
+  CHECK(fromArgs.cacheDir == QDir::cleanPath(root + "/leer"));
+
   // Applying: the command line wins for this run and changes nothing on disk.
   GameSource saved;
   saved.kind = GameSource::Local;
@@ -212,12 +230,240 @@ void testCache(const QString& root)
   // Picked as the cache location, it gets a subfolder instead of being taken over.
   CHECK(gamesource::cacheDirFor(foreign) == QDir::cleanPath(foreign + "/MViewer-Cache"));
 
+  // ... and it cannot BECOME ours either. prepareCache() used to drop the marker into whatever
+  // folder it was given -- "--cache D:\Fotos" or one line in the ini -- and from then on
+  // "Leeren" had permission to delete it. Refused, with a reason, and nothing written.
+  err.clear();
+  CHECK(!gamesource::prepareCache(foreign, &err));
+  CHECK(!err.isEmpty());
+  CHECK(!gamesource::isOurCache(foreign));
+  CHECK(QDir(foreign).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)
+          == QStringList{"important.txt"});
+  CHECK(!gamesource::clearCache(foreign, &err));
+  CHECK(QFile::exists(foreign + "/important.txt"));
+  // A single hidden file is contents too.
+  const QString hidden = root + "/OnlyHidden";
+  touch(hidden + "/.keep");
+  CHECK(!gamesource::prepareCache(hidden, &err));
+  CHECK(gamesource::cacheDirFor(hidden) == QDir::cleanPath(hidden + "/MViewer-Cache"));
+  // What cacheDirFor() answers is what prepareCache() takes: the two must never disagree, or
+  // a folder picked in the dialog fails at the next start.
+  CHECK(gamesource::prepareCache(gamesource::cacheDirFor(foreign), &err));
+  CHECK(gamesource::isOurCache(foreign + "/MViewer-Cache"));
+  CHECK(QFile::exists(foreign + "/important.txt"));
+  // The dialog asks cacheDirProblem() before it saves a folder, the start asks prepareCache():
+  // one answer, or the dialog saves what the next start ends on with "nicht nutzbar".
+  CHECK(!gamesource::cacheDirProblem(foreign).isEmpty());
+  CHECK(!gamesource::cacheDirProblem(hidden).isEmpty());
+  CHECK(gamesource::cacheDirProblem(foreign + "/MViewer-Cache").isEmpty());   // ours by now
+  CHECK(gamesource::cacheDirProblem(root + "/not-there-yet").isEmpty());
+  // The subfolder is asked the same question as the folder. An "MViewer-Cache" that is there
+  // already and is not a cache -- this one used to be returned, and then refused at the start
+  // -- is passed over for the next free name.
+  const QString album = root + "/Album";
+  touch(album + "/photo.jpg");
+  touch(album + "/MViewer-Cache/old.bin");
+  CHECK(!gamesource::cacheDirProblem(album + "/MViewer-Cache").isEmpty());
+  CHECK(gamesource::cacheDirFor(album) == QDir::cleanPath(album + "/MViewer-Cache-2"));
+  touch(album + "/MViewer-Cache-2/also-theirs.bin");
+  CHECK(gamesource::cacheDirFor(album) == QDir::cleanPath(album + "/MViewer-Cache-3"));
+  err.clear();
+  CHECK(gamesource::prepareCache(gamesource::cacheDirFor(album), &err));
+  CHECK(err.isEmpty());
+  // Once that one is the cache, picking the folder again finds it again ...
+  CHECK(gamesource::cacheDirFor(album) == QDir::cleanPath(album + "/MViewer-Cache-3"));
+  // ... and a subfolder that IS ours is taken before any numbered one.
+  QFile::remove(album + "/MViewer-Cache/old.bin");
+  touch(album + "/MViewer-Cache/MVIEWER-CACHE.txt");
+  CHECK(gamesource::cacheDirFor(album) == QDir::cleanPath(album + "/MViewer-Cache"));
+  CHECK(QFile::exists(album + "/photo.jpg"));
+  CHECK(QFile::exists(album + "/MViewer-Cache-2/also-theirs.bin"));
+  // A cache whose marker somebody deleted is a folder with contents like any other: refused
+  // by both, and picked in the dialog it gets a subfolder.
+  const QString unmarked = root + "/unmarked";
+  touch(unmarked + "/wow/versions");
+  touch(unmarked + "/complete-build.txt");
+  CHECK(!gamesource::cacheDirProblem(unmarked).isEmpty());
+  CHECK(!gamesource::prepareCache(unmarked, &err));
+  CHECK(!gamesource::isOurCache(unmarked));
+  CHECK(gamesource::prepareCache(gamesource::cacheDirFor(unmarked), &err));
+  CHECK(QFile::exists(unmarked + "/wow/versions"));
+  // An empty folder that exists, and one that does not: both become the cache as they are.
+  QDir().mkpath(root + "/empty");
+  CHECK(gamesource::prepareCache(root + "/empty", &err));
+  CHECK(gamesource::prepareCache(root + "/fresh/cache", &err));
+  CHECK(gamesource::isOurCache(root + "/empty") && gamesource::isOurCache(root + "/fresh/cache"));
+
+  // A folder that carries the marker AND other people's files. Versions before 2.0 produced
+  // exactly this (the marker went into any folder), and "Leeren" then deleted the lot. Now it
+  // deletes what the program wrote -- by name, under "wow" -- and nothing else.
+  const QString mixed = root + "/Fotos-2019";
+  touch(mixed + "/MVIEWER-CACHE.txt");
+  touch(mixed + "/complete-build.txt");
+  touch(mixed + "/wow/versions");
+  touch(mixed + "/wow/cdns");
+  touch(mixed + "/wow/tactkeys.txt");
+  touch(mixed + "/wow/tactkeys.txt.etag");
+  touch(mixed + "/wow/cdns.part");                   // CascLib, interrupted
+  touch(mixed + "/wow/config/12/34/1234abcd");
+  touch(mixed + "/wow/data/ab/cd/abcd0123.index");
+  touch(mixed + "/wow/patch/ab/cd/abcd0123");
+  touch(mixed + "/wow/indices/abcd0123.index");
+  touch(mixed + "/wow/screenshot.jpg");              // theirs, inside "our" subfolder
+  // Theirs as well: names that only begin like one of ours. Six letters or digits after the
+  // dot used to pass for a temporary file of QSaveFile, and these were deleted.
+  const QStringList lookalikes = {
+    "cdns.backup", "cdns.tar.gz", "data.part", "tactkeys.txt.backup", "tactkeys.txt.etag.part",
+    "tactkeys.txt.sample", "versions.123456", "versions.AbCdEf", "versions.backup",
+    "versions.docx", "versions.sqlite",
+  };
+  for (const QString& name : lookalikes)
+    touch(mixed + "/wow/" + name);
+  touch(mixed + "/Urlaub/strand.jpg");
+  touch(mixed + "/data/steuer.xlsx");                // "data" outside wow/ is not CascLib's
+  touch(mixed + "/notiz.txt");
+  // Measured is what a clear frees: the eleven files of ours (marker, build note, four files
+  // and one interrupted download under wow/, one file in each of the four folders), not the
+  // fifteen of theirs.
+  int mixedFiles = 0;
+  CHECK(gamesource::measureCache(mixed, &mixedFiles) == 11u);
+  CHECK(mixedFiles == 11);
+  err.clear();
+  CHECK(gamesource::clearCache(mixed, &err));
+  CHECK(err.isEmpty());
+  // The marker alone is left of ours, which the dialog shows as "leer".
+  CHECK(gamesource::measureCache(mixed, &mixedFiles) == 1u);
+  CHECK(mixedFiles == 1);
+  CHECK(QFile::exists(mixed + "/Urlaub/strand.jpg"));
+  CHECK(QFile::exists(mixed + "/data/steuer.xlsx"));
+  CHECK(QFile::exists(mixed + "/notiz.txt"));
+  CHECK(QFile::exists(mixed + "/wow/screenshot.jpg"));
+  for (const QString& name : lookalikes)
+    CHECK(QFile::exists(mixed + "/wow/" + name));
+  QStringList left = QDir(mixed + "/wow").entryList(QDir::AllEntries | QDir::NoDotAndDotDot
+                                                    | QDir::Hidden);
+  QStringList expected = lookalikes;
+  expected << "screenshot.jpg";
+  left.sort();
+  expected.sort();
+  CHECK(left == expected);
+  CHECK(!QFile::exists(mixed + "/complete-build.txt"));
+  // It keeps the marker, so it stays the cache it was: the next online start must not find
+  // yesterday's cache folder "not empty and not ours".
+  CHECK(gamesource::isOurCache(mixed));
+  CHECK(gamesource::prepareCache(mixed, &err));
+  CHECK(gamesource::completedBuild(mixed).isEmpty());
+  CHECK(gamesource::clearCache(mixed, &err));        // and a second clear is as harmless
+  CHECK(QFile::exists(mixed + "/notiz.txt"));
+
+  // Ours by name but not by kind. The engine's "versions" is a file and its "data" a folder;
+  // a folder called "versions" is somebody's folder, and it used to be deleted with all that
+  // was in it.
+  const QString kinds = root + "/Sammlung";
+  touch(kinds + "/MVIEWER-CACHE.txt");
+  const QStringList theirs = {
+    "/wow/versions/v1/doc.txt", "/wow/cdns/liste.txt", "/wow/tactkeys.txt/notes/a.txt",
+    "/wow/tactkeys.txt.etag/x.txt", "/wow/cdns.part/keep/keep.txt",
+    "/wow/versions.part/keep.txt", "/wow/versions.folder/keep.txt",
+    "/complete-build.txt/user/file.txt",
+    "/wow/data", "/wow/config", "/wow/indices", "/wow/patch",     // files named like folders
+  };
+  for (const QString& path : theirs)
+    touch(kinds + path);
+  int kindFiles = 0;
+  CHECK(gamesource::measureCache(kinds, &kindFiles) == 1u);      // the marker and nothing else
+  CHECK(kindFiles == 1);
+  err.clear();
+  CHECK(gamesource::clearCache(kinds, &err));
+  CHECK(err.isEmpty());
+  for (const QString& path : theirs)
+    CHECK(QFile::exists(kinds + path));
+  CHECK(gamesource::isOurCache(kinds));
+  // Ours in name AND kind still goes, next to them and in whatever case the file system
+  // reports the name.
+  QFile::remove(kinds + "/wow/indices");
+  QFile::remove(kinds + "/wow/patch");
+  touch(kinds + "/wow/Indices/abcd0123.index");
+  touch(kinds + "/wow/Patch/ab/abcd0123");
+  CHECK(gamesource::measureCache(kinds, &kindFiles) == 3u);
+  CHECK(gamesource::clearCache(kinds, &err));
+  CHECK(!QDir(kinds + "/wow/Indices").exists());
+  CHECK(!QDir(kinds + "/wow/Patch").exists());
+  CHECK(QFile::exists(kinds + "/wow/data"));
+  CHECK(QFile::exists(kinds + "/wow/versions/v1/doc.txt"));
+
+  // A marked folder whose "wow" subfolder is an installation: CascLib's folder names are the
+  // game's own ("Data"), so nothing is deleted there at all -- and such a folder is no longer
+  // accepted as a cache in the first place.
+  const QString games = root + "/Spiele";
+  touch(games + "/MVIEWER-CACHE.txt");
+  touch(games + "/wow/.build.info");
+  touch(games + "/wow/data/data.001");
+  touch(games + "/wow/versions");
+  err.clear();
+  CHECK(!gamesource::clearCache(games, &err));
+  CHECK(!err.isEmpty());
+  CHECK(QFile::exists(games + "/wow/data/data.001"));
+  CHECK(QFile::exists(games + "/wow/versions"));
+  CHECK(!gamesource::cacheDirProblem(games).isEmpty());
+  CHECK(!gamesource::prepareCache(games, &err));
+
+#ifndef Q_OS_WIN
+  // An entry of ours that is a link is removed as a link. Followed, the delete would empty
+  // the folder it points to, which was never part of the cache.
+  const QString outside = root + "/Elsewhere";
+  touch(outside + "/keep/me.txt");
+  const QString linked = root + "/linked-cache";
+  touch(linked + "/MVIEWER-CACHE.txt");
+  QDir().mkpath(linked + "/wow");
+  CHECK(QFile::link(outside, linked + "/wow/data"));
+  CHECK(gamesource::clearCache(linked, &err));
+  CHECK(QFile::exists(outside + "/keep/me.txt"));
+  CHECK(!QDir(linked).exists());
+  // The same for the product folder itself.
+  touch(linked + "/MVIEWER-CACHE.txt");
+  CHECK(QFile::link(outside, linked + "/wow"));
+  CHECK(gamesource::clearCache(linked, &err));
+  CHECK(QFile::exists(outside + "/keep/me.txt"));
+  CHECK(!QDir(linked).exists());
+  // A link under the name of one of our files, and one that points nowhere: both go, as
+  // links, and the folder is free again.
+  touch(linked + "/MVIEWER-CACHE.txt");
+  QDir().mkpath(linked + "/wow");
+  CHECK(QFile::link(outside + "/keep/me.txt", linked + "/wow/versions"));
+  CHECK(QFile::link(root + "/no/such/folder", linked + "/wow/data"));
+  CHECK(QFile::link(outside, linked + "/wow/cdns"));
+  CHECK(gamesource::clearCache(linked, &err));
+  CHECK(QFile::exists(outside + "/keep/me.txt"));
+  CHECK(!QDir(linked).exists());
+#endif
+
   // A cache from before the rename carries only the old marker, and is still ours.
   const QString older = root + "/old-cache";
   touch(older + "/MODELVIEWER-CACHE.txt");
   touch(older + "/wow/versions");
   CHECK(gamesource::isOurCache(older));
   CHECK(gamesource::cacheDirFor(older) == QDir::cleanPath(older));
+  CHECK(gamesource::clearCache(older, &err));
+  CHECK(!QDir(older).exists());
+  // Used again, such a cache carries both markers. They count as the one file the dialog
+  // takes for "only the marker": after a clear that leaves somebody's file behind, the dialog
+  // has to say "leer" and not offer to clear two bytes.
+  touch(older + "/MODELVIEWER-CACHE.txt");
+  touch(older + "/wow/versions");
+  touch(older + "/meins.txt");
+  CHECK(gamesource::prepareCache(older, &err));
+  CHECK(QFile::exists(older + "/MVIEWER-CACHE.txt"));
+  CHECK(QFile::exists(older + "/MODELVIEWER-CACHE.txt"));
+  int olderFiles = 0;
+  gamesource::measureCache(older, &olderFiles);
+  CHECK(olderFiles == 2);                            // one marker, one version table
+  CHECK(gamesource::clearCache(older, &err));
+  gamesource::measureCache(older, &olderFiles);
+  CHECK(olderFiles == 1);
+  CHECK(QFile::exists(older + "/meins.txt"));
+  // With nothing of anybody else's left, both markers go and the folder with them.
+  QFile::remove(older + "/meins.txt");
   CHECK(gamesource::clearCache(older, &err));
   CHECK(!QDir(older).exists());
 

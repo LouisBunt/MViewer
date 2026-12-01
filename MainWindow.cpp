@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -245,17 +246,25 @@ MainWindow::MainWindow()
   installShortcuts();
 }
 
-// Keyboard access to the four inspector tabs and the two columns.
+// Keyboard access to the five inspector tabs, the item search and the two columns.
 //
 // Nothing in the chrome could be reached from the keyboard before: every control was a QLabel
 // with an event filter, so Tab skipped all of them and there were no accelerators at all. The
 // tool bar used to PRINT "Alt+1 Modell" next to buttons that had no such binding.
 void MainWindow::installShortcuts()
 {
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < kInspectorTabCount; ++i) {
     auto* sc = new QShortcut(QKeySequence(Qt::ALT + (Qt::Key_1 + i)), this);
     connect(sc, &QShortcut::activated, this, [this, i]() { setInspectorTab(i); });
   }
+  // Ctrl+F: straight into the item search, whatever the column showed. Finding a set by its
+  // name is what 2.0 is mostly used for, and the search box sits behind the "Items" category.
+  auto* find = new QShortcut(QKeySequence::Find, this);
+  connect(find, &QShortcut::activated, this, [this]() {
+    setCategory(3);
+    if (itemBrowser_)
+      itemBrowser_->focusSearch();
+  });
   // Fold a column away when the model is what matters. A splitter can do it, but only by
   // dragging; these give it a key.
   auto* toggleBrowser = new QShortcut(QKeySequence(Qt::Key_T), this);
@@ -897,11 +906,12 @@ QWidget* MainWindow::buildInspector()
   // "Import", not "Charakter": this tab is where a look comes IN -- MVLink, Armory, .chr --
   // and "Charakter" already named the tool-bar button and the menu, so the one word pointed
   // at three different places and at none of them helpfully. Somebody looking for the MVLink
-  // field had no reason to open it. The order is unchanged; --tab <0..3> indexes this.
-  const struct { const char* label; } kTabs[] = {
-    { "Anpassen" }, { "Import" }, { "Licht" }, { "Export" }
+  // field had no reason to open it. The order is unchanged; --tab <0..4> indexes this.
+  // "Druck" came with 2.0: the print workbench (PrintPanel), filled in by main().
+  const struct { const char* label; } kTabs[kInspectorTabCount] = {
+    { "Anpassen" }, { "Import" }, { "Licht" }, { "Export" }, { "Druck" }
   };
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < kInspectorTabCount; ++i) {
     auto* t = new QToolButton;
     t->setText(QString::fromUtf8(kTabs[i].label));
     t->setCheckable(true);
@@ -965,6 +975,18 @@ QWidget* MainWindow::buildInspector()
   eb->addStretch(1);
   inspectorStack_->addWidget(wrapScroll(expBody));
 
+  // Page 4 -- print (PrintPanel, filled in by main once the exporters are loaded). The panel
+  // has no margins of its own and scrolls to its notice, so it needs this scroll area.
+  auto* printBody = new QWidget;
+  auto* pb = new QVBoxLayout(printBody);
+  pb->setContentsMargins(16, 16, 16, 24);
+  printHost_ = new QWidget;
+  auto* ph = new QVBoxLayout(printHost_);
+  ph->setContentsMargins(0, 0, 0, 0);
+  pb->addWidget(printHost_);
+  pb->addStretch(1);
+  inspectorStack_->addWidget(wrapScroll(printBody));
+
   col->addWidget(inspectorStack_, 1);
   setInspectorTab(0);
   return w;
@@ -1020,8 +1042,16 @@ QWidget* MainWindow::buildStatusBar()
 
 void MainWindow::setStatus(const QString& text)
 {
-  if (statusLabel_)
-    statusLabel_->setText(text.isEmpty() ? QString::fromUtf8("Bereit") : text);
+  if (!statusLabel_)
+    return;
+  // Cut to one bar's worth, the whole text in the tooltip. A label is as wide as its text, and
+  // since 2.0 the bar also carries what a whole set put on left out -- a sentence with up to
+  // five item names, which would otherwise push the window wider than the screen.
+  const QString full = text.isEmpty() ? QString::fromUtf8("Bereit") : text;
+  const QString shown = QFontMetrics(statusLabel_->font())
+                          .elidedText(full, Qt::ElideRight, ui::px(720));
+  statusLabel_->setText(shown);
+  statusLabel_->setToolTip(shown == full ? QString() : full);
 }
 
 void MainWindow::setSummary(const QString& text)

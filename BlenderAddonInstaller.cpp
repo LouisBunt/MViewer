@@ -18,6 +18,10 @@ const char* kAddonName = "io_import_wmv_fbx";
 // where the version scan comes back empty on every machine.
 QString blenderConfigRoot()
 {
+#ifdef Q_OS_LINUX
+  // On Linux it is $XDG_CONFIG_HOME/blender, normally ~/.config/blender.
+  return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/blender";
+#endif
   QString base = qEnvironmentVariable("APPDATA");
   if (base.isEmpty())
     base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);

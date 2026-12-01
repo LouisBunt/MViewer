@@ -2,7 +2,15 @@
 #define RENDERTEXTURE_H
 
 #include "GL/glew.h"
+#ifdef _WIN32
 #include "GL/wglew.h"
+#else
+// No WGL outside Windows. These handles only serve the pbuffer path, which is compiled out
+// there; the frame buffer object path is the one that renders.
+typedef void * HPBUFFERARB;
+typedef void * HDC;
+typedef void * HGLRC;
+#endif
 
 #ifdef _WIN32
 #    ifdef BUILDING_WOW_DLL

@@ -1,10 +1,10 @@
-MViewer 1.5
+MViewer 2.0
 ===========
 
 Was das ist
 -----------
-MViewer ist ein Model-Viewer fuer World of Warcraft. Bis Version 1.1 hiess er
-"ModelViewer: Midnight".
+MViewer ist ein Model-Viewer fuer World of Warcraft, fuer Windows und Linux. Bis
+Version 1.1 hiess er "ModelViewer: Midnight".
 
 Die Modell-, Render- und Datenschicht (core.dll und wow.dll) stammt aus
 WoW Model Viewer und wird hier weiterentwickelt; die Oberflaeche ist neu, auf Qt
@@ -25,7 +25,8 @@ weiter unten ehrlich aufgelistet.
 
 Voraussetzungen
 ---------------
-- Windows 10 oder 11, 64 Bit
+- Windows 10 oder 11, 64 Bit -- oder ein 64-Bit-Linux, siehe "Linux" weiter
+  unten
 - eine aktuelle World-of-Warcraft-Installation (Retail) -- oder, ohne sie, eine
   Internetverbindung fuer den Online-Modus (siehe "Ohne WoW-Installation").
   Mitgeliefert sind Datendefinitionen fuer die Hauptversionen 9.2, 10.0, 10.1
@@ -72,12 +73,14 @@ das Programm mit leerer Ansicht -- links im Baum waehlst du dann selbst. Wird ei
 Ordner auf der Befehlszeile angegeben, erscheint nie ein Dialog: ein Skript soll
 fehlschlagen, nicht haengen bleiben. Ebenso endet ein Lauf mit --shot oder
 --export, der keine Spieldaten-Quelle hat, mit Code 1, statt nachzufragen.
-Dateipfade in --shot und --export bitte absolut angeben.
+Dateipfade in --shot, --export, --print-export und --handover bitte absolut
+angeben.
 
 Der erste Start dauert laenger als die folgenden: die Datenbank wird einmal aus
 den DB2-Dateien aufgebaut und danach als wowdb.sqlite zwischengespeichert. Der
 Cache wird automatisch verworfen, wenn sich der WoW-Build oder die Sprache der
-Spieldaten aendert.
+Spieldaten aendert, und ebenso, wenn eine neue MViewer-Fassung andere Tabellen
+braucht -- so beim ersten Start von 2.0.
 
 Weitere Optionen, vor allem zum Pruefen ohne Mausbedienung:
 
@@ -115,7 +118,24 @@ Weitere Optionen, vor allem zum Pruefen ohne Mausbedienung:
     --ui-scale <faktor>        Groesse der Oberflaeche festlegen (1.0, 1.25, 1.5, 2.0).
                                Ohne Angabe richtet sie sich nach der Bildschirm-DPI.
                                Fuer vergleichbare Screenshots festnageln.
-    --print-height <mm>        Druckhoehe fuer den STL-Export
+    --print-height <mm>        Druckhoehe fuer den STL-Export mit --export
+    --tab <0..4>               Reiter rechts oeffnen: 0 Anpassen, 1 Import,
+                               2 Licht, 3 Export, 4 Druck
+    --browser sets|items       Gegenstandssuche auf Sets oder Einzelteile stellen
+    --search <text>            in die Gegenstandssuche tippen, wie von Hand
+    --transmog-set <id>        ganzes Set anlegen, wie ein Klick in der Set-Liste
+                               (die ID steht im Tooltip der Zeile)
+    --creature-looks on|off    Schalter "NPC-Aussehen anbieten" setzen; wird
+                               gemerkt wie der Schalter selbst
+    --body-height <cm>         Reiter "Druck": Koerpergroesse, 80 bis 230 (wird
+                               gemerkt; 175,5 und 175.5 gehen). Eine andere Angabe
+                               ist ein Fehler: dann wird nichts exportiert.
+    --print-mode tragbar|figur Reiter "Druck": Art des Drucks (wird gemerkt)
+    --print-export <datei>     mit den Einstellungen des Reiters "Druck"
+                               exportieren: .3mf schreibt alle Teile in eine
+                               Datei, .stl je Teil eine eigene
+    --handover <ordner>        eine Uebergabe fuer Formwerk genau in diesen Ordner
+                               schreiben, ohne Formwerk aufzurufen
     --online [region]          Spieldaten fuer diesen Lauf online laden (eu, us, kr, tw,
                                cn); ohne Angabe gilt die gespeicherte Region. Wird
                                nicht gespeichert, ein Skript aendert nichts am
@@ -123,7 +143,13 @@ Weitere Optionen, vor allem zum Pruefen ohne Mausbedienung:
     --locale <xxYY>            Sprache der Spieldaten im Online-Modus: deDE, enUS, enGB,
                                frFR, esES, esMX, itIT, ptBR, ruRU, koKR, zhTW, zhCN
     --cache <ordner>           Cache-Ordner fuer den Online-Modus (Vorgabe: cdn-cache
-                               neben dem Programm)
+                               neben dem Programm). Liegen dort schon andere
+                               Dateien, nimmt das Programm den Unterordner
+                               MViewer-Cache
+
+Ein Lauf mit --print-export oder --handover endet von selbst, sobald die Dateien
+geschrieben sind; mit --shot dazu erst nach dem Bild. Ein Lauf mit --export ohne
+--shot bleibt dagegen offen, wie bisher.
 
 
 Ohne WoW-Installation: der Online-Modus
@@ -145,9 +171,12 @@ laesst sich im selben Dialog unter "Ordner ..." waehlen. Ohne Internet startet d
 Programm mit dem zuletzt vollstaendig geladenen Stand: die Titelleiste zeigt dann
 "CDN ... offline", und es geht nur, was schon einmal geladen wurde. Unter Datei >
 "Spieldaten-Quelle ..." stehen die Groesse des Caches und "Leeren" -- im laufenden
-Online-Betrieb wird er beim naechsten Start geleert. Die Deinstallation entfernt
-den Ordner "cdn-cache" neben dem Programm; einen Cache an einem anderen Ort vorher
-mit "Leeren" loeschen.
+Online-Betrieb wird er beim naechsten Start geleert. "Leeren" loescht nur die
+Dateien, die MViewer selbst dort angelegt hat; andere Dateien im Ordner bleiben,
+und dann bleibt auch der Ordner. Einen Ordner, in dem schon fremde Dateien
+liegen, nimmt das Programm nicht als Cache, sondern legt darin den Unterordner
+MViewer-Cache an. Die Deinstallation entfernt den Ordner "cdn-cache" neben dem
+Programm; einen Cache an einem anderen Ort vorher mit "Leeren" loeschen.
 
 Verschluesselte Dateien: Zu den mitgelieferten TACT-Schluesseln nimmt der
 Online-Modus bei jedem Start die aktuelle Liste des Projekts wowdev/TACTKeys
@@ -169,7 +198,8 @@ Bedienung
     Mittlere Maustaste / Rad  zoomen
     Umschalt                  feinere Schritte
     R                         Kamera auf das Modell zuruecksetzen
-    Alt+1 bis Alt+4           Reiter rechts: Anpassen, Import, Licht, Export
+    Alt+1 bis Alt+5           Reiter rechts: Anpassen, Import, Licht, Export, Druck
+    Strg+F                    in die Gegenstandssuche springen
     T                         Browser-Spalte ein- und ausklappen
     N                         Inspector-Spalte ein- und ausklappen
 
@@ -189,12 +219,12 @@ Werkzeugzeile darunter, von links: "Charakter | Nur Teil" schaltet zwischen der 
 Figur und einem einzelnen getragenen Teil um, ohne die Ausruestungsliste aufklappen zu
 muessen. Daneben die vier Kameraansichten (Vorn, 3/4, Seite, Oben), dann Einpassen,
 Gitter und Hintergrundfarbe. Ganz rechts Screenshot und "Exportieren". Die Reiter des
-Inspectors stehen nicht mehr in der Werkzeugzeile; sie haben Alt+1 bis Alt+4.
+Inspectors stehen nicht mehr in der Werkzeugzeile; sie haben Alt+1 bis Alt+5.
 
 Rechts im Inspector: Anpassen (Aussehen, Ausruestung, sichtbare Teile,
-Daemonenjaeger-Schalter, Wappenrock), Import (MVLink, Armory, gespeicherte
-Charaktere, Blender), Licht (vier Lichtquellen mit Farbe, Typ und Position)
-und Export.
+Daemonenjaeger-Schalter, "NPC-Aussehen anbieten", Wappenrock), Import (MVLink,
+Armory, gespeicherte Charaktere, Blender), Licht (vier Lichtquellen mit Farbe,
+Typ und Position), Export und Druck.
 
 Unten die Zeitleiste: Animationsauswahl, Abspielsteuerung, Tempo und Scrubber.
 Ohne Auswahl steht das Modell in der Ruhepose und bewegt sich nicht -- das ist
@@ -221,8 +251,64 @@ Beim ersten Anzeigen eines NPCs entsteht sein Vorschaubild und haengt ab dann
 in der Liste; Draufzeigen mit der Maus zeigt es gross. Die Sammlung waechst
 also mit der Benutzung.
 
-Grenze dieser Fassung: gepanzerte Humanoide (NPCs mit kompletter Ruestung wie
-Stadtwachen) erscheinen mit Koerper und Haut, aber ohne ihre Ruestungsteile.
+NPCs, die das Spiel aus einem Charaktermodell baut (Thrall, Tyrande,
+Stadtwachen, ...), erscheinen so angezogen wie im Spiel: mit Ruestung, Waffen,
+Frisur und Gesicht. Teile, die nur der NPC hat, stehen im Reiter "Anpassen" als
+"NPC-Teil" mit einer Nummer, Waffen ohne Namen als "Item ... (ohne Namen)". Ein
+abgelegtes NPC-Teil holt der Knopf am Ende seiner Zeile zurueck, der nach dem
+Ablegen statt des "x" dort steht. Sobald ein Teil oder eine Anpassung wechselt,
+setzt MViewer Haut und Gesicht aus den Anpassungen zusammen statt aus dem fertig
+gemalten Bild des Spiels; das sieht fast gleich aus.
+
+
+Sets finden und anlegen
+-----------------------
+Links im Browser die Kategorie "Items", oder von ueberall Strg+F. Oben stehen
+zwei Schalter: "Sets" (ganze Sets wie in der Garderobe des Spiels, die Vorgabe)
+und "Einzelteile".
+
+Ins Suchfeld darf alles, was man so im Kopf hat:
+
+- Woerter in beliebiger Reihenfolge, auch halbe: "zorn krieger" findet die Sets
+  mit "Zorn" im Namen, die Krieger tragen. Gesucht wird im Namen, im Schlachtzug
+  oder in der Saison, in der Variante (Heroisch, Mythisch ...) und in der Klasse.
+- Namen mit Apostroph ("Kel'Thuzad", "Gladiator's") und mit Umlauten ("ueber"
+  findet auch "UEBER"), so wie man sie schreibt.
+- eine Set- oder Item-Nummer, oder ein Wowhead-Link auf ein Item. Dann stehen da
+  das Set selbst oder die Sets, zu denen das Item gehoert. Gehoert das Item zu
+  keinem Set, wechselt die Suche von selbst zu "Einzelteile" und zeigt es dort.
+
+Darunter filtern Klasse, Erweiterung und "Nur PvP-Sets". Jede Zeile zeigt ein
+Symbol, den Namen und darunter Schlachtzug oder Saison, Variante und die Zahl der
+Teile.
+
+Ein Klick auf ein Set zieht es der Figur an, alle Teile auf einmal und in der
+richtigen Farbe. Hat das Set Varianten (Schlachtzugsbrowser, Normal, Heroisch,
+Mythisch, Elite ...), erscheinen unter der Zeile kleine Knoepfe dafuer; ein Klick
+darauf zieht diese Variante an. "Vorhandene Ausruestung behalten" legt das Set
+zur getragenen Ausruestung dazu, statt die Figur vorher auszuziehen. Rechtsklick
+bietet "Ganzes Set anlegen" und "Zur Ausruestung hinzufuegen".
+
+Unter "Einzelteile" bietet der Rechtsklick auf ein Item "Ganzes Set anlegen --
+<Set>" fuer jedes Set, in dem es steckt, und "Gleiches Aussehen" fuer die Items,
+die genauso aussehen. "Zuletzt" zeigt die zuletzt angelegten Sets und Items.
+
+Ein einzelnes Item wird an der zuletzt geladenen Figur gezeigt; vor dem ersten
+Charakter ist das ein Ork-Mann. Was angelegt wurde, meldet die Statuszeile unten
+("8 Teile angelegt"), ebenso ein Teil, das sich nicht anlegen liess.
+
+Die Symbole kommen aus den Spieldaten; im Online-Modus wird jedes einmal von
+Blizzards Servern geladen. Danach liegen sie unter userSettings\icon-cache.
+Die Set-Liste braucht Spieldaten ab Version 12.0. Mit den mitgelieferten
+Definitionen fuer 9.2 und 10.x zeigt "Sets" die alte Liste der Item-Sets, ohne
+Klassen, Varianten und Symbole.
+
+Wer die neue Set-Liste oder die Symbole nicht moechte, schaltet sie in
+userSettings\qt-frontend.ini ab; der Browser verhaelt sich dann wie in 1.5:
+
+    [features]
+    transmogSets=false
+    icons=false
 
 
 Eigene Looks sammeln
@@ -287,6 +373,23 @@ Ein Export in dieser Ansicht enthaelt nur das gezeigte Teil, nicht den Rest der
 Figur.
 
 
+NPC-Aussehen anbieten
+---------------------
+Manche Hautfarben, Augen und Augenformen gibt es im Spiel nur bei NPCs, etwa die
+"Primalisten"-Augen oder die geschlitzten Augen. Seit 2.0 stehen sie in den
+Listen des Reiters "Anpassen" nicht mehr, weil man sie mit einem Spielercharakter
+nicht waehlen kann.
+
+Wer sie trotzdem will: Reiter "Anpassen", unter "Daemonenjaeger" der Schalter
+"NPC-Aussehen anbieten". Eingeschaltet kommen sie fuer alle Figuren zurueck (beim
+Ork-Mann zum Beispiel 34 statt 15 Hautfarben). Ausgeschaltet bekommt jede Option,
+die gerade ein solches Aussehen traegt, ihre erste normale Wahl zurueck. Der
+Schalter wird gemerkt und ist anfangs aus.
+
+Ein Look aus einem Import oder einer gespeicherten Datei, der ein solches
+Aussehen traegt, behaelt es; die Liste zeigt es dann trotzdem an.
+
+
 Nach Blender
 ------------
 Im Reiter "Blender" installiert ein Knopf das mitgelieferte Import-Add-on in die
@@ -303,32 +406,124 @@ Der Import findet die zuletzt exportierte Datei von selbst (3D-Ansicht >
 Seitenleiste > WMV).
 
 
-Fuer den 3D-Drucker
--------------------
-Reiter "Export", Abschnitt "3D-Druck": Hoehe eintragen (20 bis 600 mm, Vorgabe 200,
-Knoepfe fuer 100/200/300) und "Fuer den Druck exportieren". Geschrieben wird eine
-binaere STL in Millimetern.
+Der Reiter "Druck"
+------------------
+Fuer Cosplay-Teile und Figuren aus dem 3D-Drucker: Alt+5, oder im Reiter
+"Export" der Knopf "Zum Tab Druck".
 
-In der Datei steht die Figur so, wie sie im Fenster steht: dieselbe Pose, dieselben
-sichtbaren Teile, dieselbe Ausruestung. Sie wird auf die eingetragene Hoehe skaliert
-und auf z = 0 gestellt, damit sie im Slicer auf der Platte steht statt darueber oder
-darunter. Leucht- und Partikelflaechen fallen weg -- die haben nichts, was sich drucken
-liesse. Ein einzelnes Schwert oder Schild hat keine Koerpergroesse; solche Teile werden
-stattdessen an ihrer laengsten Kante gemessen.
+Oben die Art des Drucks:
 
-Danach wird die geschriebene Datei wieder eingelesen und ausgemessen. Was darunter
-steht, kommt aus der Datei selbst: die tatsaechliche Groesse, die Aufstandsflaeche auf
-der Platte und die Teile ohne Dicke. Steht die Figur auf einer Zehe, sagt es das hier
-und nicht erst der Slicer.
+- "Tragbar": Teile zum Anziehen. Du traegst einmal deine Koerpergroesse ein
+  (80 bis 230 cm, Vorgabe 175). Die Figur im Fenster wird so gross gerechnet wie
+  du, und alle Teile bekommen denselben Massstab -- Helm und Schultern passen
+  also zueinander. "Feinanpassung" (80 bis 125 %) macht alle Teile etwas
+  groesser oder kleiner, etwa fuer Polster unter dem Helm.
+- "Figur": die ganze Figur in einem Stueck, auf eine Hoehe in Millimetern
+  (20 bis 600, Vorgabe 200), so wie der STL-Export frueherer Fassungen.
 
-Was der Export bewusst nicht tut: Umhaenge und Roecke aufdicken, die offenen Naehte an
-Handgelenk, Knoechel und Hals schliessen, die Teile zu einem wasserdichten Koerper
-verschmelzen. Das macht das Blender-Add-on (Seitenleiste > WMV > Druck), das dafuer
-OpenVDB mitbringt.
+Fuer Masse am besten einen Menschen waehlen. Andere Voelker haben andere
+Proportionen, und ihre Ruestung ist im Spiel oft riesig: beim Ork wird ein
+Gladiatoren-Helm bei 180 cm rund einen halben Meter gross. Das sind die Masse aus
+dem Spiel, kein Rechenfehler.
 
-Auf der Befehlszeile:
+Darunter stehen die Teile, die die Figur gerade traegt; die Liste geht mit, wenn
+du etwas an- oder ablegst. Jedes Teil hat ein Schild:
+
+    Druckteil       hat eine eigene Form (Helm, Schultern, Waffen ...); laesst
+                    sich ankreuzen und exportieren
+    Koerperflaeche  formt nur den Koerper um (oft Brust, Beine, Haende); kein
+                    eigenes Teil
+    nur Textur      ist nur aufgemalt
+
+Neben jedem Druckteil steht seine Groesse beim gewaehlten Massstab, etwa
+"ca. 68 x 50 x 63 cm", und dahinter "passt" oder "zu gross" fuer den gewaehlten
+Druckraum. Ein Paar (Schultern, und bei Sets mit eigener Form auch Handschuhe,
+Stiefel oder Beinschienen) sind zwei Teile, links und rechts: "2 x ca. ..." nennt
+die Groesse des groesseren. Ermittelt wird das mit einem Probe-Export im Hintergrund; bis er
+fertig ist, steht da "Groesse wird ermittelt ...".
+
+Die Einstellungen darunter:
+
+- Druckraum: der Bauraum deines Druckers (Breite x Tiefe x Hoehe), aus einer
+  Liste oder "Eigene Masse ...". Vorgabe 256 x 256 x 256 mm.
+- Wandstaerke (Vorgabe an, 2,0 mm, einstellbar 0,8 bis 6,0): Offene Teile sind
+  hauchduenne Flaechen und so nicht druckbar. Sie bekommen nach innen eine Wand
+  dieser Staerke. Geschlossene Teile bleiben, wie sie sind.
+- "Glaetten (erfindet kein Detail)" (Vorgabe aus): unterteilt die Flaechen und
+  rundet die Kanten alter, grober Modelle. Was nur aufgemalt ist, wird dadurch
+  nicht plastisch.
+- "Auf Druckraum zerteilen" (Vorgabe aus): Teile, die groesser sind als der
+  Druckraum, werden mit geraden Schnitten in gleich grosse Stuecke geteilt. Die
+  Schnittflaechen sind eben, zum Kleben, und geschlossen, wo das Teil selbst
+  geschlossen ist. Manche Spielmodelle (oft Helme) haben schon im Spiel offene
+  Stellen; geht ein Schnitt dort durch, bleibt das Stueck an dieser Stelle offen.
+  Der Reiter "Druck" sagt, welche Teile das betrifft, und der Slicer repariert
+  es beim Laden meist selbst. Zapfen und Passstifte setzt der Slicer oder
+  Formwerk.
+
+"Teile exportieren ..." fragt nach dem Ziel:
+
+- .3mf: alle angekreuzten Teile in einer Datei, jedes als eigenes Objekt mit
+  Namen, in Millimetern. Slicer und Formwerk lesen die Einheit aus der Datei.
+- .stl: je Teil eine eigene Datei, <Name>_01_kopf.stl, <Name>_02_schulter.stl
+  und so weiter, alle im selben Massstab.
+
+Neben jedem Druck-Export liegt <Name>.teile.json, eine Liste der Teile mit
+Groesse, Dreieckszahl und Hinweisen. Die Meldung unter dem Knopf sagt, wie viele
+Teile wohin geschrieben wurden.
+
+Ist gerade die Item-Ansicht ("Nur Teil") an, wird sie vor dem Export
+ausgeschaltet: exportiert wird, was angekreuzt ist.
+
+Den alten STL-Export gibt es weiterhin: im Reiter "Export" mit dem Format STL
+(dort immer 200 mm hoch) und auf der Befehlszeile mit frei waehlbarer Hoehe:
 
     MViewer.exe 917116 --print-height 180 --export STL,C:\figur.stl
+
+Er schreibt die ganze Figur wie bisher als eine binaere STL, auf z = 0 stehend,
+und daneben jetzt ebenfalls <Name>.teile.json. Er gibt Flaechen keine Wand und
+zerteilt nichts; dafuer ist der Reiter "Druck" da. Naehte schliessen und Teile
+zu einem Koerper verschmelzen kann weiterhin nur das Blender-Add-on
+(Seitenleiste > WMV > Druck).
+
+
+An Formwerk uebergeben
+----------------------
+Formwerk ist ein CAD-Programm fuer 3D-Druckteile. Der Knopf "An Formwerk
+uebergeben" im Reiter "Druck" exportiert die angekreuzten Teile in einen neuen
+Ordner
+
+    Dokumente\MViewer\Formwerk-Uebergabe\<Zeitstempel>-<Name>\
+
+Darin liegen <Name>.3mf mit allen Teilen, <Name>.teile.json und zuletzt
+uebergabe.json, eine kurze Beschreibung (Rasse, Geschlecht, Koerpergroesse,
+Spielversion). Der Zeitstempel ist Weltzeit (UTC).
+
+Unter Windows oeffnet MViewer danach den Ordner. Die Datei <Name>.3mf ins
+Formwerk-Fenster ziehen; im Import-Dialog stimmen die Vorgaben schon
+(Millimeter, oben ist Z).
+
+Unter Linux sucht MViewer Formwerks Befehl formwerk-cli (im Suchpfad, in
+~/.local/bin und in /opt/Formwerk/resources/fern) und laesst ihn die Datei ins
+laufende Formwerk laden. Das Fenster bleibt dabei bedienbar; das Ergebnis
+erscheint als Meldung im Reiter. Klappt das nicht oder fehlt der Befehl, oeffnet
+MViewer den Ordner, und es bleibt das Hineinziehen.
+
+Der Befehl laesst sich in userSettings/qt-frontend.ini auch fest eintragen,
+mit vollstaendigem Pfad; diese Zeile gilt dann vor jeder Suche, auf jedem
+System:
+
+    [formwerk]
+    cli=/home/<du>/.local/bin/formwerk-cli
+
+Einen Windows-Pfad mit Schraegstrichen / schreiben oder jeden Rueckstrich
+verdoppeln. Der Windows-Bau von Formwerk bringt formwerk-cli allerdings nicht
+mit; unter Windows bleibt es in der Regel beim Hineinziehen.
+
+Der Uebergabe-Ordner gehoert dir: Die Deinstallation laesst ihn stehen, und
+MViewer raeumt alte Uebergaben nicht weg. Alles Genauere -- Aufbau von
+uebergabe.json, Vorschlaege fuer Formwerk -- steht in FORMWERK-BRUECKE.md im
+Quellcode (https://github.com/LouisBunt/MViewer).
 
 
 Neu in 1.6 und 1.7
@@ -408,6 +603,73 @@ Neu in 1.5: ohne WoW-Installation
   allein auf der Befehlszeile wurde fuer einen WoW-Ordner gehalten, sodass das
   Druck-Beispiel oben scheiterte. Ein Skriptlauf ohne Ordner blieb an einem Dialog
   haengen.
+- Animationen repariert. Bisher konnten Modelle beim Abspielen zerfallen: Die
+  Varianten einer Animation (Stehen 1, Stehen 2, ...) lasen ihre Bewegung aus der
+  Datei einer anderen, und Koerperteile flogen ins Unendliche -- beim Menschen in
+  78 von 416 Animationen. Ebenso behoben: das Zucken am Ende einer Schleife und
+  Teile, die auf einen Punkt zusammenfielen.
+- Effekte auf Ruestung bewegen sich. Schwebende und drehende Teile, pulsierendes
+  Leuchten und laufende Texturen -- etwa auf den Elite-Schultern der PvP-Saison 2 --
+  standen bisher still auf ihrem ersten Bild.
+- Leuchtflaechen drehen sich zur Kamera. Bisher kippten sie beim Drehen der
+  Ansicht weg und wurden von der Seite zu einem Strich; die stehenden Lichtkarten
+  (etwa auf den Krieger-Schultern) blieben ganz starr.
+- Partikel fliegen in die Richtung, in die ihr Ausgangspunkt zeigt, statt immer
+  nach oben, und die Beleuchtung folgt bewegten Teilen.
+
+
+Neu in 2.0: Sets, Druck und Linux
+---------------------------------
+- Sets wie in der Garderobe des Spiels: Die Gegenstandssuche beginnt mit "Sets",
+  mit Klasse, Erweiterung, Schlachtzug oder Saison, Varianten und einem Symbol je
+  Zeile. Ein Klick zieht das ganze Set in der richtigen Farbe an. Die Suche
+  versteht Woerter in beliebiger Reihenfolge, Apostrophe, Umlaute, Nummern und
+  Wowhead-Links. Siehe "Sets finden und anlegen".
+- Neuer Reiter "Druck" (Alt+5): Koerpergroesse einmal eintragen, jedes Teil im
+  selben Massstab, Groesse gegen den Druckraum, Wandstaerke fuer duenne Teile,
+  Glaetten, Zerteilen und Export als 3MF oder STL. Der Abschnitt "3D-Druck" im
+  Reiter "Export" ist dafuer jetzt ein Verweis auf den neuen Reiter. Siehe
+  "Der Reiter Druck".
+- "An Formwerk uebergeben" schreibt die Teile mit einer Beschreibung in einen
+  eigenen Ordner, den Formwerk einliest. Siehe "An Formwerk uebergeben".
+- Schalter "NPC-Aussehen anbieten" im Reiter "Anpassen". Hautfarben und Augen,
+  die es nur bei NPCs gibt, stehen ohne ihn nicht mehr in den Listen. Siehe
+  "NPC-Aussehen anbieten".
+- NPCs, die aus einem Charaktermodell gebaut sind, tragen jetzt ihre Ruestung,
+  Waffen, Frisur und ihr Gesicht statt Unterwaesche. Die Datenbank wird dafuer
+  beim ersten Start einmal neu aufgebaut. Siehe "NPCs mit Namen finden".
+- Linux: MViewer laeuft als AppImage ohne Wine. Siehe "Linux".
+- Ein einzelnes Item wird an der zuletzt geladenen Figur gezeigt statt immer am
+  Ork-Mann.
+- Strg+F springt in die Gegenstandssuche. Was beim Anlegen geklappt hat oder
+  nicht, steht in der Statuszeile.
+- Der alte STL-Export schreibt neben die STL jetzt <Name>.teile.json.
+- Waffen in der linken Hand, die das Spiel gespiegelt zeigt, sind jetzt auch im
+  STL-Export gespiegelt. Eine solche STL sieht deshalb anders aus als mit 1.5.
+- Die Datenbank wird beim ersten Start von 2.0 einmal neu aufgebaut (das Setup
+  entfernt die alte ohnehin).
+- Behoben in den Anpassungen: Welche Wahl eine Rasse angeboten bekommt, wurde
+  aus einer nur halb gelesenen Tabellenspalte bestimmt, jetzt aus der ganzen. Die
+  Listen koennen deshalb etwas anders aussehen als in 1.5. Eine Liste zeigt immer
+  die Wahl, die die Figur gerade traegt, auch wenn sie aus einem Import kommt.
+  Eine Option ohne Wahl wird nicht mehr als Wahl 0 gespeichert.
+- Behoben in den Tabellen: Einzelne Namen von Reittieren und NPCs waren leer
+  oder trugen ein Stueck eines fremden Namens.
+- Behoben: Nach einem Import, der fuer ein Item eine Farbvariante nennt, die es
+  nicht hat, konnte das Item wie das vorher getragene aussehen.
+- Sicherheit:
+  - Beschaedigte oder manipulierte Spieldateien (Modelle, Texturen, Archive)
+    werden abgelehnt, statt ueber ihr Ende hinaus gelesen zu werden.
+  - Wowhead wird nur noch ueber HTTPS und nur unter wowhead.com abgefragt;
+    alte http-Links werden dafuer umgeschrieben. Seiten ueber 5 MB werden nicht
+    gelesen, nach 15 Sekunden ohne Antwort wird abgebrochen.
+  - Der Armory-Vermittler muss eine https-Adresse haben; sein Zugangsschluessel
+    steht nicht mehr im Protokoll.
+  - Ein MVLink-Code aus der Zwischenablage wird nur bis 4.096 Zeichen
+    angenommen.
+  - OpenSSL liest seine Einstellungen aus der leeren openssl.cnf neben dem
+    Programm statt aus C:\ssl (nur Windows).
+  - "Leeren" im Cache-Dialog loescht nur noch MViewers eigene Dateien.
 
 
 Datenuebertragung
@@ -435,13 +697,19 @@ Das Programm arbeitet lokal. Verbindungen ins Netz entstehen nur hier:
   Proxy; die einzelnen Spieldateien gehen ohne Proxy direkt hinaus. Gesendet
   wird nur, welche Datei gebraucht wird -- keine Kontodaten, nichts
   Persoenliches.
+  Im Online-Modus sind auch die Symbole der Gegenstandssuche solche
+  Spieldateien: jedes wird beim ersten Anzeigen geladen und danach unter
+  userSettings\icon-cache aufbewahrt.
 - Wowhead-Import mit einem Outfit- oder Set-Link: die betreffende Seite wird von
-  wowhead.com abgerufen. Anprobe-Links (dressing-room) werden dagegen rein
-  oertlich ausgewertet, dabei geht nichts hinaus.
+  wowhead.com abgerufen, nur ueber HTTPS. Anprobe-Links (dressing-room) werden
+  dagegen rein oertlich ausgewertet, dabei geht nichts hinaus; ebenso ein
+  Wowhead-Link im Suchfeld der Gegenstandssuche.
 - Armory-Import: Region, Realm und Charaktername werden an einen Vermittler
   geschickt, der die Blizzard-API abfragt. Dieser Dienst wird vom Projekt
   betrieben, nicht von Blizzard. Ohne Armory-Import entsteht diese Verbindung
   nicht.
+- Die Uebergabe an Formwerk geht nicht ins Netz: ein Ordner auf diesem Rechner,
+  unter Linux dazu Formwerks eigener Befehl.
 
 Die Dateiliste (listfile.csv) liegt bei und wird nicht aus dem Netz nachgeladen.
 Es werden keine Nutzungsdaten erhoben, es gibt keine Telemetrie, und nichts wird
@@ -466,7 +734,7 @@ Was noch fehlt
 - Der FBX-Export laeuft im selben Prozess. Die wx-Ausgabe kapselt ihn bewusst in
   einen Kindprozess, weil das FBX-SDK nicht threadsicher ist; stuerzt er hier ab,
   reisst er die Anwendung mit.
-- Kein glTF-Exporter. Es gibt nur die Plugins fuer FBX und OBJ.
+- Kein glTF-Exporter. Es gibt die Plugins fuer FBX, OBJ und STL/3MF.
 - Keine Farbsuche fuer Items. Die Spieldaten enthalten keine Farbe pro Item; sie
   muesste aus den Texturen berechnet werden.
 - Gesichtsknochen-Varianten (ChrCustomizationBoneSet) sind in wow.dll weiterhin
@@ -489,9 +757,111 @@ Was noch fehlt
 - Online-Modus: nur Retail. PTR und Classic lassen sich nicht online laden.
 - --armory beendet den Prozess nach --shot nicht mehr von selbst, sobald die
   Netzwerkschicht benutzt wurde. Betrifft nur die Befehlszeile.
+- Reiter "Druck": Die Groessenangaben und die Wandstaerke sind am Programm
+  nachgemessen, aber noch an keinem echten Druck. Zapfen, Passstifte und
+  Schwalbenschwanz-Verbindungen fuer zerteilte Teile setzt das Programm nicht;
+  das koennen der Slicer und Formwerk.
+- Die Uebergabe an Formwerk ist mit einem echten Formwerk noch nicht erprobt.
+  Unter Windows gibt es nur das Hineinziehen; nach formwerk-cli sucht MViewer
+  nur unter Linux von selbst.
+- Wurden nach einem Set einzelne Teile gewechselt, tragen Export und Uebergabe
+  weiter den Namen des Sets.
+- Die zweite Zeile eines Sets in der Liste nennt weiter die Variante, mit der es
+  angezeigt wurde, auch wenn darunter ein anderer Varianten-Knopf gewaehlt ist.
+- Manche Helme sitzen auf manchen Figuren falsch, etwa Item 51543 beim
+  Menschen-Mann auf Brusthoehe. Das war in 1.5 schon so.
+- Bei manchen neuen Sets, etwa "Plattenruestung des toxischen Gladiators" (Set
+  5813), stehen im Fenster grosse halb durchsichtige Flaechen um Kopf und
+  Schultern. Das sind Leucht- und Raucheffekte, die das Programm nicht wie das
+  Spiel zeichnen kann; das war in 1.5 schon so. Im Druck-Export fehlen sie
+  ("Effektflaechen ... weggelassen"), die Groessen gelten ohne sie.
 
 Fuer die fehlenden Bereiche ist die wxWidgets-Ausgabe weiterhin die
 vollstaendigere Anwendung.
+
+
+Linux
+-----
+MViewer gibt es fuer Linux als eine einzelne Datei:
+
+    MViewer-2.0.0-x86_64.AppImage
+
+Sie wird nicht installiert. Herunterladen, als ausfuehrbar markieren, starten --
+Wine ist dafuer nicht noetig. Alles, was sonst in dieser Datei steht, gilt
+unveraendert; wo "MViewer.exe" steht, ist hier die AppImage-Datei gemeint, und
+"userSettings\" liegt im Datenordner (siehe unten). Ausfuehrlicher steht das
+alles in LIESMICH-LINUX.txt.
+
+Voraussetzungen:
+
+- ein 64-Bit-Linux (x86_64), dessen glibc mindestens so neu ist wie die von
+  Ubuntu 22.04 (Version 2.35); das trifft auf Arch, CachyOS und alle anderen
+  aktuellen Distributionen zu
+- OpenGL mit installiertem Grafiktreiber
+- X11. In einer Wayland-Sitzung (KDE Plasma, GNOME) laeuft das Programm ueber
+  XWayland, das dort normalerweise schon vorhanden ist.
+- die Bibliotheken, die jeder Linux-Desktop mitbringt (unter Arch und CachyOS
+  die Pakete libx11, libxcb, libice, libsm, libglvnd, fontconfig, freetype2,
+  harfbuzz, zlib, libgpg-error und e2fsprogs; mit KDE Plasma sind sie alle
+  schon da)
+- FUSE (Paket fuse3, unter Arch und CachyOS: sudo pacman -S fuse3), damit die
+  Datei beim Start eingehaengt werden kann. Ohne FUSE startet die Datei nicht
+  (Meldung "No suitable fusermount binary found"). Dann entweder fuse3
+  installieren oder sie mit --appimage-extract-and-run starten; so entpackt sie
+  sich vor dem Start nach /tmp (rund 250 MB) und laeuft von dort.
+
+Qt, OpenSSL und das FBX SDK bringt die Datei mit.
+
+Start:
+
+    chmod +x MViewer-2.0.0-x86_64.AppImage
+    ./MViewer-2.0.0-x86_64.AppImage
+    ./MViewer-2.0.0-x86_64.AppImage 917116 --online eu --locale deDE
+
+Oder im Dateimanager in den Eigenschaften der Datei "ausfuehrbar" anhaken und
+sie oeffnen. Vor der Frage nach den Spieldaten sieht das Programm in den
+ueblichen Wine-Ordnern nach einer WoW-Installation (~/.wine und Lutris sind
+geprueft, Bottles und Steam/Proton werden durchsucht, sind aber ungetestet).
+
+    ./MViewer-2.0.0-x86_64.AppImage --install-menu-entry
+
+legt einen Eintrag im Anwendungsmenue an, der auf die Datei an ihrem jetzigen
+Ort zeigt; --remove-menu-entry nimmt ihn wieder heraus.
+
+Wo die Daten liegen: Die AppImage-Datei wird nur gelesen. Was unter Windows
+neben MViewer.exe liegt, steht hier im Benutzerordner:
+
+    ~/.local/share/MViewer/                Einstellungen (userSettings/), Looks,
+                                           Protokoll, Datenbank-Cache,
+                                           Symbol-Cache
+    ~/.cache/MViewer/cdn-cache/            Download-Cache des Online-Modus
+    <Dokumente>/MViewer/                   Uebergaben an Formwerk; <Dokumente>
+                                           ist der Dokumente-Ordner des
+                                           Desktops, meist ~/Dokumente oder
+                                           ~/Documents
+
+Die Umgebungsvariable MVIEWER_DATA_HOME legt einen anderen Datenordner fest.
+Zwei MViewer gleichzeitig laufen zu lassen, ist nicht vorgesehen.
+
+Was unter Linux anders ist:
+
+- Kein Setup. Eine neue Version ist eine neue Datei: die alte loeschen, die
+  neue starten; Einstellungen, Looks und Caches bleiben.
+- Datei-Dialoge sind die von Qt. Pfade in --shot, --export, --print-export,
+  --handover und --cache duerfen relativ sein; sie gelten ab dem Ordner, in dem
+  der Befehl eingegeben wurde. Den Zielordner eines Exports legt das Programm
+  nicht an.
+- Ein Skriptlauf, der fehlschlaegt, endet mit Code 1 (unter Windows mit 0).
+- An Bildschirmkanten rastet das Fenster nicht ein.
+- Die Uebergabe an Formwerk findet formwerk-cli von selbst (siehe "An Formwerk
+  uebergeben").
+- Das Blender-Add-on wird nach ~/.config/blender/<Version> installiert; ein
+  Blender aus Flatpak oder Snap wird nicht gefunden.
+
+Stand der Pruefung: gebaut unter Ubuntu 22.04, gestartet unter Ubuntu 22.04,
+24.04 und einem aktuellen Arch Linux, alles mit Software-OpenGL auf einem
+virtuellen Bildschirm. Auf einem echten Desktop mit Grafikkarte und unter
+CachyOS selbst ist es noch nicht gelaufen.
 
 
 Kontakt

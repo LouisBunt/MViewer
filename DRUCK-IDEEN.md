@@ -6,6 +6,30 @@ die Trennlinie zwischen **Funktion** und **Profildaten** und deckt alle Verfahre
 
 ---
 
+## Stand 2.0 (Dezember 2026)
+
+Was aus diesen Ideen in MViewer 2.0 geworden ist, und wo 2.0 anders entschieden hat:
+
+- **„Eigene Mesh-Reparatur in C++“ ist nicht mehr abgelehnt** (gegen „Weiterhin
+  abgelehnt“). 2.0 gibt offenen Flächen im STL-Plugin selbst eine Wand nach innen, glättet
+  auf Wunsch und zerteilt auf den Druckraum (`PrintShell`, `PrintRefine`, `PrintCut`). Der
+  Anlass war der Cosplay-Fall, ein tragbares Teil; ohne Wand ist ein Umhang oder eine
+  Helmschale nicht druckbar. Reparieren im Sinne von Löcher schließen und Überlappungen
+  vereinigen tut das Programm weiterhin nicht; das bleibt beim Slicer.
+- **Zielhöhe in Millimetern samt echten Maßen** (Punkt 1 unter „Womit anfangen“) ist
+  umgesetzt, und erweitert: Im Reiter „Druck“ gibt man entweder die Höhe der Figur oder die
+  eigene Körpergröße an; jedes Teil zeigt seine Maße in Zentimetern, bevor exportiert wird.
+- **3MF** ist da: eine Datei mit allen Teilen, Einheit Millimeter in der Datei. Die
+  Einheitenfalle ist damit für diesen Weg konstruktiv geschlossen.
+- **Das Profil ist kleiner als hier vorgeschlagen**: nur der Bauraum (sechs Vorgaben oder
+  eigene Maße) und die Wandstärke, beide als Einstellung im Reiter. Kein kleinstes Merkmal,
+  keine Überhang- oder Neigungswerte, kein Harz-Ablaufloch, keine Verfahrensabfrage.
+- **Nicht umgesetzt**: Segmentieren am Knochen, Farbe (Bemalvorlage, Vollfarb-ZIP),
+  Hohlen, die Stützensperrzone, Profil-Import aus einem Slicer.
+- **Stufe 0 ist weiterhin nicht gelaufen**: Kein Teil aus 2.0 wurde bisher gedruckt.
+
+---
+
 ## Der Fehler, und die Gegenkorrektur
 
 **Erste Fassung:** FDM als Prämisse. Folge: „vorgestützte Dateien" abgelehnt als „reines

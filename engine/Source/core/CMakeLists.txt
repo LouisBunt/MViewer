@@ -1,5 +1,5 @@
 # core lib
-include(${CMAKE_SOURCE_DIR}/cmake/common.cmake)
+include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
 message(STATUS "Building nextgen Core")
 

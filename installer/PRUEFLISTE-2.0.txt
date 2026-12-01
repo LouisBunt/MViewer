@@ -1,0 +1,249 @@
+MViewer 2.0.0 -- Prüfliste vor der Veröffentlichung
+===================================================
+
+Diese Liste ist zum Abhaken. Jeder Schritt sagt, was du tust, und danach (=>),
+was du sehen solltest. Siehst du etwas anderes: Schritt-Nummer notieren, ein
+Bildschirmfoto machen und die beiden Dateien log.txt und qt-frontend-trace.txt
+aus dem Ordner userSettings aufheben (unter Linux: ~/.local/share/MViewer/
+userSettings). Dann weitermachen; ein Fehler macht die übrigen Schritte nicht
+wertlos.
+
+"bitte prüfen" heißt: Das ist auf diesem System noch nie gelaufen. Genau dort
+ist dein Blick am wichtigsten.
+
+Zeitbedarf: Windows etwa eine Stunde, Linux etwa eine halbe.
+
+
+Teil A: Windows
+---------------
+Alles in Teil A ist auf Windows noch nie gelaufen -- das Programm wurde für
+diese Fassung nur unter Linux gebaut und ausprobiert. Also: alles bitte prüfen.
+
+Vorbereitung
+
+ 1. Das Setup aus dem GitHub-Lauf des Pull-Requests herunterladen (Actions >
+    der letzte grüne Lauf > Artefakt "MViewer-Setup-PR<Nummer>"), entpacken.
+    => Eine Datei MViewer-Setup-2.0.0.exe.
+
+ 2. Das Setup starten. Falls Windows "Der Computer wurde durch Windows
+    geschützt" zeigt: "Weitere Informationen" > "Trotzdem ausführen".
+    => Das MViewer-Setup im eigenen Design. Es schlägt den Ordner deiner
+       bisherigen Installation vor. Durchklicken bis "Fertig".
+
+ 3. MViewer über das Startmenü starten.
+    => In der Titelleiste stehen "MViewer" und "2.0.0". Das Ladebild bleibt
+       diesmal länger stehen (die Datenbank wird einmal neu aufgebaut), im
+       Online-Modus etwa so lange wie beim allerersten Start.
+
+ 4. MViewer schließen. Im Programmordner userSettings\log.txt mit dem Editor
+    öffnen und nach "schema16" suchen (Strg+F im Editor).
+    => Eine Zeile "Database cache stale or missing ...", die "schema16"
+       enthält. Weiter unten Zeilen mit "TransmogSet". Nach "appears to be
+       corrupted" und "cannot be opened" suchen: Davon sollte nichts da sein.
+       Wenn doch: die Zeile aufheben, das ist ein Hinweis auf eine zu strenge
+       Prüfung.
+
+ 5. MViewer wieder starten.
+    => Diesmal geht es so schnell wie früher. Deine Looks (Reiter "Import",
+       "Meine Looks") sind noch da.
+
+Sets
+
+ 6. Links in der Leiste die Kategorie "Items" wählen.
+    => Oben die Schalter "Sets" und "Einzelteile", "Sets" ist an. Die Liste
+       zeigt Sets; jede Zeile hat links ein kleines Bild (Symbol), daneben den
+       Namen und darunter eine graue Zeile wie
+       "Schlachtzug · Normal · 8 Teile".
+       Im Online-Modus füllen sich die Symbole nach und nach.
+
+ 7. Ins Suchfeld tippen: zorn krieger
+    => Einige Sets mit "Zorn" im Namen.
+
+ 8. Ins Suchfeld tippen: Kel'Thuzad    (mit Apostroph)
+    => Mindestens ein Treffer ("Kel'Thuzads Ornat"). Auch "kelthuzad" ohne
+       Apostroph findet es.
+
+ 9. Ins Suchfeld tippen: gladiator
+    Einmal auf ein Set klicken.
+    => Die Figur zieht alle Teile des Sets an. Unten in der Statuszeile steht
+       etwa "8 Teile angelegt". Unter der Zeile erscheinen kleine Knöpfe für
+       die Varianten (zum Beispiel "Normal", "Elite").
+
+10. Auf jeden Varianten-Knopf einmal klicken.
+    => Bei jedem Klick ändert die Rüstung ihre Farbe oder ihren Glanz. Prüfe
+       mindestens ein Set eines Schlachtzugs mit vier Stufen
+       (Schlachtzugsbrowser, Normal, Heroisch, Mythisch).
+
+11. Strg+F drücken (egal wo im Fenster), einen Wowhead-Link auf ein Item
+    einfügen, z.B. https://www.wowhead.com/item=19019
+    => Die Suche springt an, der Link steht drin, und es erscheint das Set
+       oder das Item (hier Donnerzorn, mit Symbol).
+
+12. Oben "Einzelteile" wählen, ein Item mit der rechten Maustaste anklicken.
+    => Das Menü bietet "Anlegen" und, wenn das Item zu einem Set gehört,
+       "Ganzes Set anlegen – <Name>".
+
+13. Ein einzelnes Item anklicken, nachdem du einen anderen Charakter geladen
+    hast (zum Beispiel einen Menschen aus "Charaktere").
+    => Das Item erscheint an diesem Menschen, nicht am Ork.
+
+NPC-Aussehen
+
+14. Einen Ork-Mann laden. Reiter "Anpassen" (Alt+1). Bei "Hautfarbe" die
+    Farben zählen.
+    => 15 Hautfarben. Unter "Dämonenjäger" steht der Schalter
+       "NPC-Aussehen anbieten", aus.
+
+15. Den Schalter einschalten.
+    => 34 Hautfarben, und eine Zeile "Augenform" kommt dazu.
+
+16. Eine der neuen Hautfarben wählen, dann den Schalter wieder ausschalten.
+    => Die Haut springt auf eine normale Farbe zurück, wieder 15 Farben.
+
+NPCs
+
+17. Links die Kategorie "NPCs" wählen, "Tyrande" oder "Thrall" suchen und ein
+    paar Treffer nacheinander doppelt anklicken.
+    => Jede und jeder steht angezogen da, mit Rüstung, Frisur und Gesicht wie
+       im Spiel, keiner in Unterwäsche.
+
+Druck
+
+18. Ein Set anlegen (Schritt 9), dann Alt+5.
+    => Der Reiter "Druck". Oben "Tragbar | Figur", darunter "Körpergröße",
+       dann eine Liste der getragenen Teile mit Schildern "Druckteil",
+       "Körperfläche" oder "nur Textur".
+
+19. Körpergröße auf deine eigene stellen. Kurz warten.
+    => Bei jedem Druckteil steht nach ein paar Sekunden eine Größe wie
+       "ca. 30 × 25 × 28 cm" und "passt" oder "zu groß".
+
+20. Bei "Druckraum" deinen Drucker wählen (oder "Eigene Maße …").
+    => Die Urteile "passt"/"zu groß" ändern sich passend.
+
+21. Ein oder zwei Druckteile angekreuzt lassen, "Teile exportieren …"
+    drücken, als Dateityp 3MF wählen, speichern.
+    => Die Meldung "2 Teile exportiert nach …". Im Ordner liegen die
+       .3mf-Datei und eine .teile.json.
+
+22. Die .3mf-Datei in deinen Slicer (PrusaSlicer) ziehen und ein Teil
+    ausmessen.
+    => Der Slicer fragt nicht nach der Einheit. Die Maße stimmen bis auf
+       wenige Millimeter mit der Angabe im Reiter "Druck" überein. Das ist der
+       wichtigste Schritt der ganzen Liste.
+
+23. Dasselbe als STL exportieren.
+    => Je Teil eine eigene Datei, etwa <Name>_01_kopf.stl. Im Slicer gleich
+       groß wie die 3MF-Teile.
+
+24. Ein Teil, das größer ist als dein Druckraum: "Auf Druckraum zerteilen"
+    einschalten und exportieren.
+    => Statt eines Teils mehrere Stücke, jedes passt auf die Platte. Wo das
+       Teil selbst geschlossen ist, sind auch die Schnittflächen geschlossen.
+       Manche Spielmodelle (oft Helme) sind schon im Spiel nicht ganz
+       geschlossen; dann steht im Reiter "Druck" bei diesem Teil, dass Stücke
+       offen bleiben, und der Slicer meldet dort beim Laden eine Reparatur.
+       Das ist erwartet und kein Fehler dieses Schritts.
+
+25. Eine Waffe in die linke Hand (Schildhand) legen und mit "Figur"
+    exportieren.
+    => In der Datei zeigt die Waffe in dieselbe Richtung wie im Fenster.
+
+Formwerk
+
+26. "An Formwerk übergeben" drücken.
+    => Ein Explorer-Fenster öffnet sich mit einem neuen Ordner unter
+       Dokumente\MViewer\Formwerk-Uebergabe\. Darin <Name>.3mf,
+       <Name>.teile.json und uebergabe.json. Die Meldung im Reiter sagt, die
+       Datei ins Formwerk-Fenster zu ziehen.
+
+27. Die .3mf-Datei ins Formwerk-Fenster ziehen.
+    => Formwerk importiert die Teile mit ihren Namen und in der richtigen
+       Größe (Millimeter, oben ist Z). Die Teile schauen zur Seite; das ist
+       bekannt und richtig.
+
+Bisherige Funktionen
+
+28. Reiter "Export" (Alt+4).
+    => Unten der Abschnitt "FÜR DEN 3D-DRUCK" mit einem kurzen Text und dem
+       Knopf "Zum Tab „Druck“"; der Knopf öffnet den Reiter "Druck".
+
+29. Einen Charakter als FBX exportieren und in Blender importieren, wie
+    bisher.
+    => Wie in 1.5.
+
+30. Reiter "Import": einen Anprobe-Link von Wowhead einfügen und einmal einen
+    Armory-Charakter laden.
+    => Beides funktioniert wie in 1.5 (der Armory-Vermittler kann zeitweise
+       nicht erreichbar sein; dann ein zweiter Versuch).
+
+31. Einen Wowhead-Link mit http:// statt https:// importieren
+    (Outfit- oder Set-Link).
+    => Wird trotzdem geladen.
+
+Veröffentlichen (erst wenn Teil A und B in Ordnung sind)
+
+32. Auf GitHub: Actions > "Windows build" > "Run workflow", den Zweig wählen
+    und das Häkchen "release_dry_run" setzen.
+    => Der Lauf wird grün und zeigt in der Zusammenfassung den Text, der als
+       Beschreibung der Veröffentlichung erscheinen wird. Keine Warnung
+       "Inno Setup".
+
+33. Den Pull-Request zusammenführen, dann den Tag v2.0.0 setzen (genau so,
+    mit kleinem v).
+    => Auf GitHub entsteht die Veröffentlichung "MViewer 2.0.0" mit
+       MViewer-Setup-2.0.0.exe; einige Zeit später kommt
+       MViewer-2.0.0-x86_64.AppImage dazu.
+
+
+Teil B: Linux (CachyOS)
+-----------------------
+Das Programm ist unter Linux gebaut und ausprobiert worden, aber nur auf einem
+virtuellen Bildschirm ohne Grafikkarte. CachyOS, KDE Plasma 6 und eine echte
+Grafikkarte: bitte prüfen.
+
+34. Die Datei MViewer-2.0.0-x86_64.AppImage herunterladen (aus der
+    Veröffentlichung oder aus dem Artefakt "MViewer-Linux" des Laufs).
+    Im Terminal:
+        chmod +x MViewer-2.0.0-x86_64.AppImage
+        ./MViewer-2.0.0-x86_64.AppImage
+    => Das Fenster öffnet sich, in der Titelleiste stehen "MViewer" und
+       "2.0.0". Beim allerersten Start die Frage nach den Spieldaten:
+       "Online laden" (oder dein WoW-Ordner unter Wine, falls ihn MViewer
+       nicht schon selbst gefunden hat).
+       Kommt stattdessen "No suitable fusermount binary found": Paket fuse3
+       installieren (sudo pacman -S fuse3) oder den Hinweis in der LIESMICH
+       unter "Linux" lesen.
+
+35. Einen Charakter laden und mit der Maus drehen.
+    => Die Figur ist farbig (Texturen), nicht schwarz oder verrauscht, und
+       dreht sich flüssig.
+
+36. Die Schritte 6 bis 10 (Sets) und 18 bis 22 (Druck) aus Teil A
+    wiederholen.
+    => Wie unter Windows.
+
+37. Ohne Formwerk: "An Formwerk übergeben".
+    => Der Dateimanager öffnet den neuen Ordner unter
+       ~/Dokumente/MViewer/Formwerk-Uebergabe/ (oder ~/Documents/...).
+
+38. Formwerk starten, dann in MViewer noch einmal "An Formwerk übergeben".
+    => Die Meldung "Formwerk wird aufgerufen …", danach "Formwerk hat die
+       Datei übernommen". In Formwerk stehen die Teile. Während des Wartens
+       lässt sich MViewer weiter bedienen.
+       Sagt die Meldung stattdessen, formwerk-cli sei nicht gefunden worden:
+       den Pfad zu formwerk-cli notieren (z.B. mit "which formwerk-cli") und
+       melden.
+
+39. Im Terminal:
+        ./MViewer-2.0.0-x86_64.AppImage --install-menu-entry
+    => Im KDE-Startmenü steht "MViewer" mit Symbol und startet das Programm.
+
+40. Das Fenster verschieben (an der Titelleiste ziehen) und an der Ecke
+    rechts unten größer ziehen.
+    => Beides geht. Einrasten an den Bildschirmkanten gibt es nicht; das ist
+       bekannt.
+
+41. Einen Charakter als FBX exportieren und in Blender importieren.
+    => Wie unter Windows. (Ein Blender aus Flatpak wird für das Add-on nicht
+       gefunden; das ist bekannt.)

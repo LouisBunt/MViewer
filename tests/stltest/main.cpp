@@ -3,8 +3,9 @@
 // game data, no window -- the same reason the exporter keeps that half free of WoWModel.
 //
 // What is proven here is what a unit or winding mistake would silently corrupt: the height in
-// the file, the placement on the plate, the outward normals under a mirrored transform, the
-// footprint measurement, the open-sheet detection and the binary STL format itself.
+// the file, the placement on the plate, the one scale shared by the pieces of a set, the
+// outward normals under a mirrored transform, the footprint measurement, the open-sheet
+// detection and the binary STL format itself.
 //
 //   stltest
 //
@@ -101,6 +102,60 @@ void testBoundsAndFit()
   PrintMesh::Triangles flat;
   PrintMesh::appendTriangle(flat, glm::mat4(1.0f), A, B, C);
   CHECK(PrintMesh::fitToHeight(flat, 200.0f) == 0.0f);
+}
+
+void testSharedScale()
+{
+  // Two pieces of one set: a tetrahedron at the origin and a second, twice as large, 5 units
+  // up. One factor for both must keep what a fit per piece destroys -- the size ratio of the
+  // two and the distance between them.
+  PrintMesh::Triangles little = tetra();
+  PrintMesh::Triangles big =
+    tetra(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, 5)) * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f)));
+
+  PrintMesh::scaleUniform(little, 61.5);
+  PrintMesh::scaleUniform(big, 61.5);
+  PrintMesh::Bounds a = PrintMesh::bounds(little), b = PrintMesh::bounds(big);
+  CHECK(near(a.size().z, 61.5f) && near(b.size().z, 123.0f));
+  CHECK(near(b.size().x / a.size().x, 2.0f, 1e-5f));
+  // About the origin: nothing is centred, nothing is dropped onto the plate.
+  CHECK(near(a.min.x, 0.0f) && near(a.min.y, 0.0f) && near(a.min.z, 0.0f));
+  CHECK(near(b.min.z - a.min.z, 5.0f * 61.5f));
+  CHECK(signedVolume6(little) > 0.0f);                              // winding untouched
+
+  // The factor is applied in double. Three yards are 2743.2 mm; with the factor rounded to
+  // float first the same vertex lands on 2743.2002, one step of the float grid too far.
+  PrintMesh::Triangles one;
+  PrintMesh::appendTriangle(one, glm::mat4(1.0f), glm::vec3(3, 0, 0), B, C);
+  PrintMesh::scaleUniform(one, 914.4);
+  CHECK(one[0].v[0].x == 2743.2f);
+  const float rounded = 3.0f * 914.4f;
+  CHECK(rounded != 2743.2f);
+
+  // Moving both by the same offset keeps the distance too.
+  PrintMesh::translate(little, glm::vec3(10.0f, -20.0f, 30.0f));
+  PrintMesh::translate(big, glm::vec3(10.0f, -20.0f, 30.0f));
+  a = PrintMesh::bounds(little);
+  b = PrintMesh::bounds(big);
+  CHECK(near(a.min.x, 10.0f) && near(a.min.y, -20.0f) && near(a.min.z, 30.0f));
+  CHECK(near(a.size().z, 61.5f) && near(b.size().z, 123.0f));
+  CHECK(near(b.min.z - a.min.z, 5.0f * 61.5f));
+
+  // No size is not a size: a zero, negative or broken factor leaves the mesh alone instead
+  // of flattening it, turning it inside out or filling it with NaN.
+  const PrintMesh::Bounds before = PrintMesh::bounds(little);
+  PrintMesh::scaleUniform(little, 0.0);
+  PrintMesh::scaleUniform(little, -2.0);
+  PrintMesh::scaleUniform(little, std::nan(""));
+  PrintMesh::scaleUniform(little, HUGE_VAL);
+  const PrintMesh::Bounds after = PrintMesh::bounds(little);
+  CHECK(after.min == before.min && after.max == before.max);
+  CHECK(signedVolume6(little) > 0.0f);
+
+  PrintMesh::Triangles empty;
+  PrintMesh::scaleUniform(empty, 2.0);
+  PrintMesh::translate(empty, glm::vec3(1.0f));
+  CHECK(empty.empty());
 }
 
 void testWinding()
@@ -244,6 +299,7 @@ void testBinarySTL()
 int main()
 {
   testBoundsAndFit();
+  testSharedScale();
   testWinding();
   testDegenerate();
   testContact();

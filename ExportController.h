@@ -3,6 +3,8 @@
 
 #include <vector>
 
+#include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QString>
 
@@ -67,6 +69,26 @@ public:
   // Same thing without the file dialog, so an export can be proven from a headless
   // run instead of only being assumed to work.
   QString exportTo(WoWModel* model, int formatIndex, const QString& path);
+
+  // --- 2.0: the print export (the "Druck" tab, --handover) ---------------------------------
+  //
+  // Runs the STL exporter with the print keys of PrintRecipe.h (PrintPanel::parameters()).
+  // Every one of the thirteen keys is handed over every time, a missing one as "" (its
+  // default), because the plugin keeps whatever it was given last. `target` ends in .3mf (one
+  // file with an object per part) or .stl (one file, or <base>_<nn>_<slot>.stl per part when
+  // parts.mode is "teile"). An empty target is a measurement: the export runs as a dry run in
+  // a temporary folder and writes no geometry. On success *report (may be null) holds the
+  // exporter's parts report, <base>.teile.json, and the empty string comes back; otherwise
+  // the reason. The item view should be off first: hidden parts are not exported.
+  QString exportPrint(WoWModel* model, const QString& target,
+                      const QMap<QString, QString>& parameters, QJsonObject* report);
+
+  // Asks where a print export goes: 3MF or STL, in the folder the last one went to (the
+  // documents folder the first time). Empty when cancelled.
+  QString askPrintTarget(QWidget* parent, const QString& suggestedName);
+
+  // Index into formats() of the STL exporter, which also writes 3MF; -1 when it is missing.
+  int printFormatIndex() const;
 
 private:
   std::vector<Format> formats_;

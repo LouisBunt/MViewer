@@ -19,19 +19,27 @@
 /*
  * STLExporter.h
  *
- * STL for the 3D printer. Writes what the viewport shows -- the posed figure, the visible
- * geosets, the visible attachments -- as one binary STL in millimetres, scaled to a
- * requested height, standing on z = 0, without the glow and particle sheets that have no
- * matter to print. Then reads the file back and reports the measured size, the footprint on
- * the plate and the parts that have no thickness, so the slicer is not the first to complain.
+ * STL and 3MF for the 3D printer. Walks what the viewport shows -- the posed figure, the
+ * visible geosets, the visible attachments -- without the glow and particle sheets that have
+ * no matter to print, and hands the triangles to PrintPipeline part by part: the body, each
+ * equipment piece merged into the character mesh, each attached piece by its slot and side.
  *
- * What it does NOT do, on purpose: thicken sheets, weld the open seams at wrist, ankle and
- * neck, or fuse the parts into one watertight body. Blender brings OpenVDB for that and the
- * WMV add-on's print pipeline drives it; a C++ copy would be a worse one (DRUCK-KONZEPT.md,
- * "Was wir nicht bauen").
+ * Two paths:
+ *  - Without any of the 2.0 keys the export is the one of 1.x, to the byte: one binary STL
+ *    in millimetres, scaled to a requested height, standing on z = 0, read back and reported
+ *    (PrintPipeline::legacyFit). It does not thicken, weld or cut.
+ *  - With them PrintPipeline::run brings every part to one scale (a height, the wearer's
+ *    body height or a factor), welds, smooths, gives open pieces a wall, cuts to the build
+ *    volume and writes one 3MF or one STL per piece.
+ * Either way <base>.teile.json lies beside the export afterwards (PartsReport.h); a dry run
+ * writes only that.
  *
- * Settings arrive through ExporterPlugin::setParameter:
- *   "print.height_mm"  printed height in millimetres, default 200
+ * Everything past the walk over the model is engine-free and tested in tests/pipelinetest;
+ * this file only knows the engine.
+ *
+ * Settings arrive through ExporterPlugin::setParameter; PrintRecipe.h lists the keys
+ * ("print.height_mm", "fit.mode", "parts.mode", "prep.wall_mm", ...). The plugin keeps every
+ * key it was ever given, so a caller that wants the export of 1.x must reset the others.
  */
 
 #ifndef _STLEXPORTER_H_
@@ -48,6 +56,7 @@
 #include <QtPlugin>
 
 // Externals
+class QFileInfo;
 class WoWModel;
 
 // Other libraries
@@ -59,6 +68,8 @@ class WoWModel;
 
 // Current library
 #include "PrintMesh.h"
+#include "PrintPipeline.h"
+#include "PrintRecipe.h"
 
 // Namespaces used
 //--------------------------------------------------------------------
@@ -118,11 +129,27 @@ class STLExporter : public ExporterPlugin
       size_t geosets = 0;        // geosets written
     };
 
+    // Which part of the export the geosets of one model go to: `fixedPart` for an attached
+    // piece (all of it is one part), otherwise per geoset index the part of the equipment
+    // piece merged into the character there, -1 (or past the end) for the body's own.
+    struct Destination
+    {
+      int fixedPart = -1;
+      std::vector<int> partOfGeoset;
+    };
+
     // Appends every visible, printable geoset of one model, skinned with `bones` (one world
-    // matrix per model bone) and transformed by world. Parts that are open sheets (no
-    // thickness) are named in `sheets`.
-    void collect(WoWModel * model, const glm::mat4 & world, const std::vector<glm::mat4> & bones,
-                 PrintMesh::Triangles & tris, QStringList & sheets, Counters & c) const;
+    // matrix per model bone) and transformed by world, to the part `to` names for it, in the
+    // order 1.x collected them (PrintPipeline::appended). Geosets that are open sheets (no
+    // thickness) are named in `sheets`. Returns the number of triangles appended.
+    size_t collect(WoWModel * model, const glm::mat4 & world, const std::vector<glm::mat4> & bones,
+                   const Destination & to, PrintPipeline::Input & in, QStringList & sheets,
+                   Counters & c) const;
+
+    // The 2.0 export of what collect() gathered: PrintPipeline::run with the files next to
+    // target. Sets m_lastError or m_lastReport.
+    bool exportPrint(const PrintPipeline::Input & in, const PrintRecipe::Recipe & recipe,
+                     const QFileInfo & target);
 
     // Members
 

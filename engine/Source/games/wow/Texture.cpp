@@ -3,10 +3,14 @@
 #include "Texture.h"
 #undef _TEXTURE_CPP_
 
+#include "FileBounds.h"
 #include "GameFile.h"
 #include "video.h"
 
 #include <QImage>
+
+#include <algorithm>
+#include <cstdint>
 
 #include "GL/glew.h"
 
@@ -26,7 +30,8 @@ void Texture::getPixels(unsigned char* buf, unsigned int format)
 void Texture::load()
 {
   // Vars
-  int offsets[16], sizes[16], type = 0;
+  uint32_t offsets[blpbounds::LEVELS], sizes[blpbounds::LEVELS];
+  int type = 0;
   uint width = 0, height = 0;
   GLint format = 0;
   char attr[4];
@@ -41,6 +46,23 @@ void Texture::load()
   }
   else {
     //tex->id = id; // I don't see the id being set anywhere,  should I set it now?
+  }
+
+  // Every size below comes out of the file. One that does not fit the file ends the load here,
+  // the same way a file that cannot be opened does; nothing is cut down to fit.
+  const uint64_t fileSize = file->getSize();
+  auto corrupted = [this]()
+  {
+    LOG_ERROR << "Unable to load the texture" << itemName() << ", appears to be corrupted.";
+    file->close();
+    id = 0;
+    w = h = 0;
+  };
+
+  if (!inRange(0, 1, blpbounds::HEADER_BYTES, fileSize))
+  {
+    corrupted();
+    return;
   }
 
   file->seek(4);
@@ -59,6 +81,17 @@ void Texture::load()
 
   LOG_INFO << "Loading texture" << itemName() << "type" << type << "attrs" << (uint)attr[0] << (uint)attr[1] << (uint)attr[2] << (uint)attr[3] << "width" << width << "height" << height;
 
+  // The pixel buffers below are sized by width * height, and every level is read into one
+  // buffer: a side of zero or beyond any real texture, or a level the header lists outside
+  // the file, is a broken header.
+  uint32_t largestLevel = 0;
+  if (!blpbounds::sideOk(width) || !blpbounds::sideOk(height)
+      || !blpbounds::levelsInFile(offsets, sizes, mipmax, fileSize, &largestLevel))
+  {
+    corrupted();
+    return;
+  }
+
   /*
   reference: http://en.wikipedia.org/wiki/.BLP
   */
@@ -74,7 +107,14 @@ void Texture::load()
     */
     LOG_ERROR << __FILE__ << __FUNCTION__ << __LINE__ << "type=" << type;
 
-    BYTE *buffer = NULL;
+    // This branch reads its one level whether or not the header marks it as present.
+    if (!inRange(offsets[0], sizes[0], 1, fileSize))
+    {
+      corrupted();
+      return;
+    }
+
+    unsigned char *buffer = NULL;
     unsigned char *buf = new unsigned char[sizes[0]];
 
     file->seek(offsets[0]);
@@ -115,6 +155,16 @@ void Texture::load()
       The image data are formatted using DXT5 compression.
       */
       // encoding 2, directx compressed
+
+      // Everything below is sized by width and height. A first level that is missing, or
+      // shorter than even the smallest block format needs for those sides, shows the sides
+      // are not this file's: stop before a tiny file is given buffers of a gigabyte.
+      if (!blpbounds::firstLevelHolds(offsets, sizes, blpbounds::dxtBytes(width, height, 8)))
+      {
+        corrupted();
+        return;
+      }
+
       unsigned char *ucbuf = NULL;
       if (!video.supportCompression)
         ucbuf = new unsigned char[width*height * 4];
@@ -145,7 +195,11 @@ void Texture::load()
 
       compressed = true;
 
-      unsigned char *buf = new unsigned char[sizes[0]];
+      // Big enough for the largest level the file holds and for the largest read out of it:
+      // a level is taken as whole blocks for its size, whatever length the header gives it.
+      // Zeroed, so that a level shorter than its blocks is never padded with stale memory.
+      const size_t bufSize = (size_t)(std::max)((uint64_t)largestLevel, blpbounds::dxtBytes(width, height, blocksize));
+      unsigned char *buf = new unsigned char[bufSize]();
 
       // do every mipmap level
       for (size_t i = 0; i<mipmax; i++) 
@@ -182,7 +236,7 @@ void Texture::load()
       buf = nullptr;
       if (!video.supportCompression)
       {
-        delete ucbuf;
+        delete [] ucbuf; // allocated with new[]
     ucbuf = nullptr;
       }
 
@@ -201,10 +255,27 @@ void Texture::load()
       */
 
       // encoding 1, uncompressed
+      if (!inRange(blpbounds::HEADER_BYTES, 1, blpbounds::PALETTE_BYTES, fileSize))
+      {
+        corrupted();
+        return;
+      }
+
+      // As for the compressed formats above: the first level has to hold at least one index
+      // for every pixel the header claims, before any buffer is sized by those pixels.
+      if (!blpbounds::firstLevelHolds(offsets, sizes, blpbounds::palettedBytes(width, height, 0)))
+      {
+        corrupted();
+        return;
+      }
+
       unsigned int pal[256];
       file->read(pal, 1024);
 
-      unsigned char *buf = new unsigned char[sizes[0]];
+      // Sized like the DXT buffer above: for the largest level in the file and for the
+      // indices and alpha values the loop below reads for the first, largest one.
+      const size_t bufSize = (size_t)(std::max)((uint64_t)largestLevel, blpbounds::palettedBytes(width, height, attr[1]));
+      unsigned char *buf = new unsigned char[bufSize]();
       unsigned int *buf2 = new unsigned int[width*height];
       unsigned int *p = NULL;
       unsigned char *c = NULL, *a = NULL;

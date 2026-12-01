@@ -1,5 +1,11 @@
 #include "database.h"
 
+#include <cstddef>
+#include <utility>
+
+#include <QMutex>
+#include <QMutexLocker>
+
 #include "wow_enums.h"
 #include "logger/Logger.h"
 
@@ -100,14 +106,53 @@ ItemDatabase::ItemDatabase()
   items.push_back(all);
 }
 
+// Was a linear scan of the whole vector (well over 100k records) on every call, and dressing
+// one set asks several times per piece. The id -> index map makes it a tree lookup while
+// keeping the scan's answers: the first record of an id wins, an unknown id yields items[0].
 const ItemRecord& ItemDatabase::getById(int id)
 {
-  for (std::vector<ItemRecord>::iterator it=items.begin();  it!=items.end(); ++it)
+  // The map is filled on demand, so a lookup writes. Model loading and the interface both
+  // end up here; the lock keeps a first call from one of them out of the other's fill.
+  static QMutex guard;
+  QMutexLocker lock(&guard);
+
+  // At most two passes: the second one only after a hit turned out not to be one.
+  for (int pass = 0; pass < 2; ++pass)
   {
-    if(it->id == id)
-      return *it;
+    // Both containers are public and filled from outside, so the index cannot assume it still
+    // describes the list. Three signs that it does not, each a single comparison: the list
+    // got shorter, the last record indexed is no longer the one that was indexed (the list
+    // was cleared and filled again -- comparing sizes alone misses that as soon as the new
+    // list is the longer one), or the map has a size this function did not leave it with.
+    const bool stale = pass > 0
+                    || indexed_ > items.size()
+                    || (indexed_ > 0 && items[indexed_ - 1].id != tailId_)
+                    || itemLookup.size() != mapped_;
+    if (stale)
+    {
+      itemLookup.clear();
+      indexed_ = 0;
+    }
+    for (; indexed_ < items.size(); ++indexed_)
+      itemLookup.insert(std::make_pair(items[indexed_].id, static_cast<int>(indexed_))); // insert() keeps the earlier entry
+    tailId_ = indexed_ > 0 ? items[indexed_ - 1].id : 0;
+    mapped_ = itemLookup.size();
+
+    std::map<int, int>::const_iterator it = itemLookup.find(id);
+    if (it == itemLookup.end())
+      return items[0];
+
+    // A hit only counts if it leads to a record that carries the id. An entry that outlived
+    // its record, or one written into the map by other code, would otherwise hand back a
+    // different item or read past the end of the vector. Rebuild once and ask again.
+    if (it->second >= 0)
+    {
+      const std::size_t at = static_cast<std::size_t>(it->second);
+      if (at < items.size() && items[at].id == id)
+        return items[at];
+    }
   }
-  return items[0];
+  return items[0]; // not reached: a freshly built index only holds entries that pass the check
 }
 
 // ============================================================

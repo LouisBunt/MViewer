@@ -507,6 +507,14 @@ def _last_export_path():
     (ExportController.cpp, lastExportFilePath()). One 'FBX:<absolute path>' line.
     The folder keeps the program's old name, so an older copy of either side still
     finds the other."""
+    if not os.environ.get("LOCALAPPDATA"):
+        # MViewer for Linux keeps the file with its other data instead of in a folder of its
+        # own in the home directory. ~/.local/share is tried besides XDG_DATA_HOME because a
+        # sandboxed Blender (Flatpak) has that variable pointing into its own sandbox.
+        for data in (os.environ.get("XDG_DATA_HOME"), os.path.expanduser("~/.local/share")):
+            path = os.path.join(data, "MViewer", "last_export.txt") if data else ""
+            if path and os.path.isfile(path):
+                return path
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     return os.path.join(base, "WMVMidnight", "last_export.txt")
 

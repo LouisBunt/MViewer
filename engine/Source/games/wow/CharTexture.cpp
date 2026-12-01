@@ -23,7 +23,6 @@
 #include "logger/Logger.h"
 
 std::map<int, std::pair<LayoutSize, std::map<int,CharRegionCoords> > > CharTexture::LAYOUTS;
-constexpr int LAYOUT_BASE_REGION = -1;
 
 void CharTexture::addLayer(GameFile * file, int region, int layer, int blendMode)
 {

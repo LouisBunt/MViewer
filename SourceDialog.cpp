@@ -13,6 +13,9 @@
 #include <QThread>
 #include <QVBoxLayout>
 
+#ifdef Q_OS_LINUX
+#include "LinuxPlatform.h"
+#endif
 #include "Theme.h"
 #include "UiKit.h"
 
@@ -51,6 +54,9 @@ QPushButton* button(const QString& text, const char* variant = nullptr)
 QString SourceDialog::askForWoWFolder(QWidget* parent, const QString& tried)
 {
   QString start = tried;
+#ifdef Q_OS_LINUX
+  start = linuxplatform::dialogFolder(start);   // not the program's data folder
+#endif
   for (;;) {
     const QString picked = QFileDialog::getExistingDirectory(
       parent, QString::fromUtf8("WoW-Installationsordner wählen"), start,
@@ -312,12 +318,19 @@ void SourceDialog::updateOnlineButton()
 void SourceDialog::pickCacheDir()
 {
   const QString picked = QFileDialog::getExistingDirectory(
-    this, QString::fromUtf8("Ordner für den Online-Cache"), cacheDir_,
+    this, QString::fromUtf8("Ordner für den Online-Cache"),
+#ifdef Q_OS_LINUX
+    linuxplatform::dialogFolder(cacheDir_),     // the cache folder may not exist yet
+#else
+    cacheDir_,
+#endif
     QFileDialog::ShowDirsOnly);
   if (picked.isEmpty())
     return;
-  // A non-empty folder gets a subfolder of its own: "Leeren" deletes the cache folder
-  // wholesale, and whatever else lived in the picked folder must not go with it.
+  // A non-empty folder gets a subfolder of its own. "Leeren" deletes only MViewer's own files
+  // (the entries under <cache>/wow and complete-build.txt), and a folder that also holds other
+  // files keeps its marker and stays the cache -- but the user's files should never sit next to
+  // the cache in the first place.
   const QString dir = gamesource::cacheDirFor(picked);
   const QString problem = gamesource::cacheDirProblem(dir);
   if (!problem.isEmpty()) {
