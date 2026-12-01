@@ -18,8 +18,9 @@ darin die druckfertigen Teile als eine 3MF-Datei und eine kleine Beschreibung,
 Das ist Absicht und kein Notbehelf:
 
 - Formwerks Fernsteuerung ist ein Unix-Socket und unter Windows abgeschaltet. MViewer 2.0
-  wird für Windows gebaut und ausgeliefert. Eine direkte Verbindung gäbe es also genau dort
-  nicht, wo MViewer läuft.
+  gibt es für Windows und für Linux. Eine direkte Verbindung gäbe es unter Windows also
+  nicht; unter Linux benutzt MViewer Formwerks eigenes Werkzeug `formwerk-cli`
+  (Abschnitt 5), nie den Socket selbst.
 - Formwerk-Plugins dürfen in 1.2.0 keine Dateien annehmen und keine Programme starten.
 - Ein Ordner funktioniert überall: von Hand hineinziehen, per Befehlszeile einlesen, oder
   später von Formwerk selbst anfordern lassen. Der Weg kann sich ändern, das Format bleibt.
@@ -36,12 +37,15 @@ und in der Größe, die du im Tab „Druck“ eingestellt hast.
    Gegenstandsliste.
 2. Tab **„Druck“**: Körpergröße eintragen, Teile ankreuzen, Wandstärke und Druckraum nach
    Wunsch.
-3. **„An Formwerk übergeben“** drücken. MViewer exportiert in einen neuen Ordner und öffnet
-   ihn:
+3. **„An Formwerk übergeben“** drücken. MViewer exportiert in einen neuen Ordner
 
    ```
    Dokumente\MViewer\Formwerk-Uebergabe\<Zeitstempel>-<Name>\
    ```
+
+   (unter Linux im Dokumente-Ordner des Desktops, meist `~/Dokumente` oder `~/Documents`)
+   und öffnet ihn. Unter Linux ruft MViewer stattdessen zuerst `formwerk-cli` auf, wenn es
+   das Werkzeug findet (Abschnitt 5); den Ordner öffnet es dann nur, wenn das nicht klappt.
 
 4. Die Datei **`<Name>.3mf`** aus diesem Ordner ins Formwerk-Fenster ziehen (oder in Formwerk
    `Strg+I`). Im kurzen Import-Dialog stimmen die Vorgaben schon: Einheit „aus der Datei“
@@ -183,7 +187,7 @@ Erfundene Namen und Nummern; Zahlenlisten sind hier in eine Zeile gezogen.
 | `achsen` | ja | `oben` und `vorne` als Achse mit Vorzeichen. Heute `+Z` und `+X`. |
 | `massstab` | ja | `faktor`: Millimeter je Modelleinheit. `bezug`: `"koerpergroesse"` (auf einen Menschen skaliert, dann steht `koerpergroesseMm` dabei) oder `"frei"` (Figur mit vorgegebener Höhe). |
 | `traeger` | nein | `rasse` und `geschlecht` des Charakters, wie MViewer sie anzeigt |
-| `set` | nein | `id` und `name` des Sets, wenn eines angelegt wurde |
+| `set` | nein | `id` und `name` des Sets, wenn eines angelegt wurde. Aus MViewer 2.0 ist `id` immer `0`: Beim Anlegen kommt nur der Name des Sets bei der Übergabe an. Wurden danach einzelne Teile gewechselt, steht trotzdem der Name des zuletzt angelegten Sets da. |
 | `modell` | nein | was der Exporter über das Modell berichtet, unverändert weitergereicht |
 | `dateien` | ja | jede Datei, die ein Teil nennt, einmal: `name` (ohne Pfad) und `bytes`. Der Teilebericht `<Name>.teile.json` steht nicht darin. |
 | `teile` | ja | ein Eintrag je Teil, mindestens einer (siehe unten) |
@@ -197,13 +201,17 @@ Je Teil:
 | `objekt` | Name des Objekts in der 3MF-Datei. So heißt das Teil nach dem Import in Formwerk, wenn die Datei mehrere Teile enthält. Ein einzelnes Teil nennt Formwerk nach der Datei (`Probeset.3mf` → „Probeset“). |
 | `slot` | ein kleingeschriebenes Wort: der Ausrüstungsplatz (`kopf`, `schulter`, `brust` …) oder, wenn das Teil kein Gegenstand ist, `koerper` (der nackte Körper), `figur` (Charakter samt Ausrüstung als ein Stück), `modell` (ein Modell, das kein Charakter ist); `teil`, wenn sich kein Wort fand |
 | `slotNr` | Nummer des Ausrüstungsplatzes in MViewer (`0` Kopf, `1` Schulter …); `-1`, wenn das Teil keinen Platz hat. Zum Sortieren, nicht zum Anzeigen. |
-| `seite` | `links`, `rechts` oder `mitte` |
+| `seite` | `links`, `rechts` oder `mitte`. Ein Paar, das das Spiel als ein Netz liefert (beide Handschuhe, beide Stiefel), kommt als zwei Teile, `links` und `rechts`. |
 | `itemId` | Gegenstandsnummer des Spiels; `0`, wenn das Teil kein Gegenstand ist (Körper) |
 | `huelleMm` | umschließender Quader in Millimetern: `min` und `max` je `[x, y, z]` |
 | `dreiecke` | Anzahl der Dreiecke |
 | `geschlossen` | `true`, wenn das Netz wasserdicht ist: jede Kante gehört zu genau zwei Dreiecken, und sie umschließen ein Volumen. Ein Umhang aus Vorder- und Rückseite hat keine offene Kante und ist trotzdem nicht geschlossen. |
 | `schnittVon` | `null`, oder der Name des Teils, aus dem dieses Stück geschnitten wurde |
 | `aufbereitung` | was MViewer am Netz getan hat: verschweißt, Wandstärke in mm, Glättungsstufe |
+
+Die Teile stehen in fester Reihenfolge: zuerst der Körper, dann die Ausrüstung nach
+`slotNr`, links vor rechts. Dieselbe Ausrüstung ergibt bei jedem Export dieselbe Reihenfolge
+und dieselben Dateinamen.
 
 Die Felder je Teil schreibt der Exporter; die Übergabe reicht sie unverändert weiter, auch
 solche, die hier noch nicht stehen. Nur `datei` wird immer auf den bloßen Dateinamen gekürzt.
@@ -236,7 +244,7 @@ erprobt.
 
 ---
 
-## 5. Direkter Weg über `formwerk-cli` (nur wenn du ihn einrichtest)
+## 5. Direkter Weg über `formwerk-cli`
 
 Formwerk bringt unter Linux ein Befehlszeilen-Werkzeug mit, das eine Datei ins laufende
 Fenster importiert. MViewer kann es nach dem Export selbst aufrufen:
@@ -245,15 +253,22 @@ Fenster importiert. MViewer kann es nach dem Export selbst aufrufen:
 formwerk-cli import <Pfad zur 3MF> --einheit mm --achse z
 ```
 
-Eingeschaltet wird das mit einer Zeile in `userSettings\qt-frontend.ini`:
+Welches Programm MViewer dafür nimmt:
 
-```ini
-[formwerk]
-cli=Z:/home/du/bin/mviewer-nach-formwerk.sh
-```
+1. Steht in `userSettings/qt-frontend.ini` eine Zeile `cli=`, gilt sie, auf jedem System:
 
-Ohne diese Zeile öffnet MViewer nur den Ordner (Abschnitt 2). MViewer sucht das Werkzeug
-nie von selbst.
+   ```ini
+   [formwerk]
+   cli=/home/du/.local/bin/formwerk-cli
+   ```
+
+2. Sonst, **nur im Linux-Bau von MViewer**, sucht es `formwerk-cli` selbst: im Suchpfad
+   (`PATH`), in `~/.local/bin` (Formwerks Setup „Für mich“) und in
+   `/opt/Formwerk/resources/fern`.
+3. Unter Windows sucht MViewer nicht. Ohne `cli=` öffnet es nur den Ordner (Abschnitt 2).
+
+Findet MViewer unter Linux kein Werkzeug, läuft Formwerk aber (sein Socket ist da), sagt die
+Meldung das und nennt die ini-Zeile.
 
 **Den Pfad mit Schrägstrichen `/` schreiben**, auch einen Windows-Pfad
 (`cli=C:/Werkzeuge/formwerk-cli.exe`), oder jeden Rückstrich verdoppeln
@@ -269,8 +284,9 @@ Wie MViewer das Programm startet:
   Zeichen dein Benutzername oder Ordner enthält. Eine `.bat`- oder `.cmd`-Datei bekommt
   keinen Pfad mit Zeichen wie `&`, `%` oder Klammern, weil Windows Stapeldateien immer durch
   `cmd.exe` schickt; MViewer startet sie dann nicht und sagt das.
-- MViewer wartet eine Weile auf das Ende des Imports und zeigt das Ergebnis in der
-  Statuszeile:
+- MViewer wartet bis zu 20 Sekunden auf das Ende des Imports. Das Warten läuft neben dem
+  Fenster her, du kannst also weiterarbeiten; ein zweites „An Formwerk übergeben“ in dieser
+  Zeit wird abgewiesen. Das Ergebnis erscheint als Meldung im Reiter „Druck“:
 
   | Code von `formwerk-cli` | Anzeige |
   |---|---|
@@ -284,14 +300,23 @@ Wie MViewer das Programm startet:
   verwirft einen Import, sobald das Werkzeug die Verbindung verliert; deshalb lässt MViewer
   das Werkzeug weiterlaufen und meldet „Formwerk arbeitet noch an der Datei“. Das gilt
   auch, wenn du MViewer danach schließt: Das Werkzeug hängt nicht an MViewer und läuft zu
-  Ende.
+  Ende. Endet es, solange MViewer noch läuft, räumt MViewer hinter ihm auf (die temporäre
+  Datei `mviewer-formwerk-*.log` mit seinen Meldungen, unter Linux auch den beendeten
+  Prozess). Wird MViewer vorher geschlossen, bleibt diese kleine Datei im Temp-Ordner liegen.
+- Startet das Werkzeug nicht oder meldet es einen Fehler, öffnet MViewer den Ordner, und
+  die Meldung sagt, die Datei ins Formwerk-Fenster zu ziehen.
 - MViewer spricht nie selbst mit Formwerks Socket. Das Werkzeug kennt die Protokollversion,
   MViewer nicht.
 
-**Ehrlich dazu:** Dieser Weg ist nicht erprobt. Er setzt voraus, dass MViewer auf demselben
-Linux-Rechner läuft wie Formwerk. Für das ausgelieferte MViewer 2.0 heißt das: unter Wine.
-Dann braucht es ein kleines Skript dazwischen, weil MViewer einen Windows-Pfad übergibt und
-`formwerk-cli` einen Linux-Pfad erwartet:
+**Ehrlich dazu:** Dieser Weg ist mit dem echten Formwerk nicht erprobt. Geprüft ist er
+im Linux-Bau mit einem nachgebauten `formwerk-cli`: Es bekommt genau die Argumente oben, das
+Fenster bleibt während des Wartens bedienbar, Code 0 ergibt „Formwerk hat die Datei
+übernommen“, Code 3 die rote Meldung und den geöffneten Ordner.
+
+Läuft MViewer unter Windows (auf einem eigenen Rechner oder unter Wine), gibt es dort kein
+`formwerk-cli`: Der Windows-Bau von Formwerk ist nur vorbereitet und liefert das Werkzeug
+nicht mit. Unter Wine ginge ein kleines Skript dazwischen, weil MViewer dann einen
+Windows-Pfad übergibt und `formwerk-cli` einen Linux-Pfad erwartet:
 
 ```sh
 #!/bin/sh
@@ -301,22 +326,10 @@ datei="$(winepath -u "$1")"; shift
 exec "$HOME/.local/bin/formwerk-cli" "$befehl" "$datei" "$@"
 ```
 
-Ob Wine ein solches Skript direkt startet und ob `winepath` darin zur Verfügung steht, muss
-sich auf deinem Rechner zeigen. Klappt es nicht, bleibt das Hineinziehen. Läuft MViewer auf
-einem eigenen Windows-Rechner, gibt es dort kein `formwerk-cli`: Der Windows-Bau von Formwerk
-ist nur vorbereitet und liefert das Werkzeug nicht mit.
-
-Ein MViewer, das selbst als Linux-Programm gebaut ist (der Zweig `linux-port`; er gehört nicht
-zu 2.0 und enthält die Übergabe noch nicht), bräuchte weder Wine noch Skript: Der Teil von
-MViewer, der das Werkzeug startet, übergibt dort von sich aus einen Linux-Pfad, und in der
-ini stünde das Werkzeug selbst, bei Formwerks Setup „Für mich“ also
-
-```ini
-[formwerk]
-cli=/home/du/.local/bin/formwerk-cli
-```
-
-Auch das ist nicht erprobt.
+mit `cli=Z:/home/du/bin/mviewer-nach-formwerk.sh` in der ini. Ob Wine ein solches Skript
+direkt startet und ob `winepath` darin zur Verfügung steht, ist nicht erprobt. Seit es
+MViewer als Linux-Programm gibt, ist dieser Umweg unnötig: Der Linux-Bau übergibt von sich
+aus einen Linux-Pfad und findet das Werkzeug selbst.
 
 ---
 
@@ -330,8 +343,18 @@ MViewer.exe <Modell und Ausrüstung wie bei --export> --handover <Ordner>
 
 schreibt die Übergabe **genau in diesen Ordner**, ohne Zeitstempel-Unterordner. Der Ablauf
 ist derselbe wie beim Knopf: Eine alte `uebergabe.json` im Ordner wird zuerst entfernt, dann
-kommen die Teile, zuletzt die neue `uebergabe.json`. Die übrigen Schalter stehen in der
-`README.md` unter „Running from the build tree“.
+kommen die Teile, zuletzt die neue `uebergabe.json`. Formwerk wird dabei nicht aufgerufen.
+Die Einstellungen kommen aus dem Reiter „Druck“, wie sie gespeichert sind, oder aus
+`--body-height` und `--print-mode` auf derselben Befehlszeile. Eine Körpergröße, die keine
+Zahl von 80 bis 230 ist (Komma oder Punkt), wird nicht still angepasst: Der Lauf meldet
+`--body-height FAILED` und schreibt keine Übergabe.
+
+Ist die Übergabe geschrieben, **beendet sich MViewer** (mit `--shot` erst nach dem Bild),
+damit ein Aufrufer auf das Ende des Programms warten kann. Unter Linux endet ein Lauf, der
+nichts schreiben konnte, mit Code 1; unter Windows endet er mit 0, und nur das Fehlen von
+`uebergabe.json` zeigt den Fehler. Unter Linux darf der Ordner relativ angegeben werden, unter
+Windows bitte mit vollem Pfad. Die übrigen Schalter stehen in der `README.md` unter „Running
+from the build tree“.
 
 ---
 
@@ -522,5 +545,5 @@ Plugins keine Dateien annehmen; das Dokument ist die Vorarbeit dafür.
 | Formwerk mit der 3MF-Datei starten (neues Projekt) | aus Formwerks Code und seinem Test gelesen, mit einer MViewer-Übergabe nicht erprobt |
 | Ein noch laufendes `formwerk-cli` überlebt das Schließen von MViewer | geprüft unter Linux: `tests/handovertest` |
 | `formwerk-cli` unter Wine, Startskript | nicht erprobt |
-| `formwerk-cli` aus einem Linux-Bau von MViewer | nicht erprobt; der Linux-Zweig enthält die Übergabe noch nicht |
+| `formwerk-cli` aus dem Linux-Bau von MViewer: Suche, Argumente, Warten ohne Blockieren, Fehlerfall | geprüft mit einem nachgebauten Werkzeug; mit dem echten Formwerk nicht erprobt |
 | Formwerk unter Windows | nicht erprobt; der Windows-Bau von Formwerk ist selbst noch nicht erprobt |

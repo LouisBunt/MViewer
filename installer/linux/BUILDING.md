@@ -60,13 +60,19 @@ tree), so the program runs from there:
 build/bin/MViewer                                  # asks for the game data source on first start
 build/bin/MViewer 917116 --online eu --locale deDE # no WoW installation needed; first start downloads ~400 MB
 xvfb-run -a -s "-screen 0 1600x900x24" build/bin/MViewer 917116 --online eu --shot orc.png
+xvfb-run -a -s "-screen 0 1600x900x24" build/bin/MViewer 1011653 --online eu \
+         --transmog-set 761 --body-height 180 --print-export set.3mf     # ends by itself
 ```
 
 Unlike on Windows, nothing is written next to the executable. Settings, the log, the database
 cache and looks go to `$XDG_DATA_HOME/MViewer` (normally `~/.local/share/MViewer`;
 `MVIEWER_DATA_HOME` overrides it), the online mode's download cache to
-`$XDG_CACHE_HOME/MViewer/cdn-cache`. Relative `--shot`, `--export` and `--cache` paths are
-taken from the directory the command was typed in.
+`$XDG_CACHE_HOME/MViewer/cdn-cache`. Relative `--shot`, `--export`, `--cache`,
+`--print-export` and `--handover` paths are taken from the directory the command was typed
+in. The hand-over to Formwerk writes under the desktop's documents folder
+(`QStandardPaths::DocumentsLocation`, usually `~/Documents` or `~/Dokumente`), and finds
+`formwerk-cli` on `PATH`, in `~/.local/bin` or in `/opt/Formwerk/resources/fern` unless
+`[formwerk] cli=` in `userSettings/qt-frontend.ini` names it.
 
 `cmake --install build --prefix <prefix>` installs the same program folder to
 `<prefix>/lib/mviewer`, with a link `<prefix>/bin/mviewer`, a desktop entry and icons.
@@ -127,9 +133,10 @@ the result of the 22.04 build was started on Ubuntu 22.04, Ubuntu 24.04 and Arch
 GitHub Actions builds the AppImage for every push to `master` and every pull request
 (`.github/workflows/linux-build.yml`, runner `ubuntu-22.04`): it installs the packages above,
 fetches the FBX SDK and the listfile, builds, packs, runs the tests and starts the packed
-program once under Xvfb. The same steps were rehearsed by hand in an Ubuntu 22.04 tree; the
-workflow itself has not run on GitHub yet. The file is attached to the run as the artifact
-`MViewer-Linux`. For
+program once under Xvfb. The same steps were rehearsed by hand in an Ubuntu 22.04 tree. On
+GitHub the workflow has run once, on the 2.0 branch before its integration, and stopped at
+`main.cpp`, which that commit had not adapted yet; a complete run there is still
+outstanding. The file is attached to the run as the artifact `MViewer-Linux`. For
 a tag `v<version>` a second job adds it to that tag's GitHub release. The release itself is
 created by the Windows workflow (or by hand); the Linux job only waits for it to exist and
 uploads its file, so the two workflows never both try to create it. If the Windows build

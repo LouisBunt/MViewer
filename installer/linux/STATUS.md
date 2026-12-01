@@ -1,5 +1,48 @@
 # Linux port: status
 
+## Since the merge into 2.0
+
+The port is merged into the 2.0 work (branch `merge-2.0`) and ships with MViewer 2.0.0 as
+the second download, `MViewer-2.0.0-x86_64.AppImage`; `build-appimage.sh` and
+`linux-build.yml` take the version from `CMakeLists.txt`, so the name follows by itself.
+What changed against the sections below, which describe the port branch:
+
+- The tests are 18 now; all pass on Linux (`ctest`, offscreen), from the whole tree and from
+  `tests/` alone.
+- The 2.0 features run on Linux and were used there in the real program against the CDN:
+  the set browser with icons, the "Druck" tab (3MF and STL), the hand-over to Formwerk and
+  the "NPC-Aussehen anbieten" switch, which calls `setShowCreatureLooks` and, new,
+  `CharDetails::dropCreatureLooks` when switched off.
+- Linux only: without an ini line `[formwerk] cli=`, `formwerk-cli` is looked for on `PATH`,
+  in `~/.local/bin` and in `/opt/Formwerk/resources/fern`; the tool runs on a thread of its
+  own. Windows looks for nothing. A tool that outlives the 20 s wait is handed to the main
+  thread, so its log in the temporary folder is removed and the child reaped when it ends.
+- Programs MViewer starts (the tool, and the file manager for the hand-over folder via
+  `xdg-open`) get the Qt variables back that `prepare()` forced or removed
+  (`QT_QPA_PLATFORM`, `QT_AUTO_SCREEN_SCALE_FACTOR`, `QT_ENABLE_HIGHDPI_SCALING`,
+  `QT_SCALE_FACTOR`, `QT_SCREEN_SCALE_FACTORS`): `linuxplatform::childEnvironment()`. MViewer
+  itself keeps its own values. A Dolphin opened by the hand-over was otherwise started under
+  XWayland with scaling off. The restart from the menu still goes through `prepare()` again.
+- `--print-export` and `--handover` are made absolute against the launch folder like
+  `--shot`, and count as scripted runs (`LinuxPlatform.cpp`).
+- `safestart::pin` replaces the old `QDir::setCurrent` on Windows only; on Linux nothing is
+  pinned and the system's (or the AppImage's) OpenSSL configuration stays in charge.
+- The database schema is 16: the port's 15 and the 2.0 wardrobe tables (14 on that branch)
+  meet there. The 2.0 package's notes about nine sets without a name are void: the port's
+  reader fix for texts in further sections gives them their names.
+- "For the merge" below: `__int32=int` for `animtest` is gone; the lists of include
+  directories and libraries needed no change, because 2.0 adds no library or include
+  folder; 2.0 adds no bundled data file outside `games/` and `dbd/`; the print export's file
+  dialog goes through the Linux helpers. The `ElidedLabel` and `CascFiles.cpp` points are
+  unchanged.
+- A Linux section is now in `README.md` and `LIESMICH.txt`.
+- On GitHub, the Windows workflow ran on the commit before the integration: MSVC 2022
+  built the whole engine with the port's changes, the five plugins and the old tests, and
+  stopped only at `main.cpp`, which still used the old item browser. The integrated tree has
+  not been built with MSVC yet.
+
+## The port branch
+
 Branch `linux-port`, based on `463f039`. Written after the closing run of the port; everything
 under "Verified" was run on the last commit before this file, on one machine: Ubuntu 24.04
 (g++ 13, Qt 5.15.13), no graphics card (Mesa llvmpipe), virtual X screen (Xvfb), game data
@@ -54,8 +97,8 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
 - Native Wayland: the program refuses to start there and says that it needs XWayland.
   `MVIEWER_ALLOW_WAYLAND=1` starts it anyway; the 3D view then stays black.
 - No MSAA, no platform theme (file dialogs are Qt's own), no window snapping to screen edges.
-- Not made: PKGBUILD, AppStream metadata, a Linux section in `README.md` and `LIESMICH.txt`
-  (the texts are in this folder).
+- Not made: PKGBUILD, AppStream metadata. (The Linux sections of `README.md` and
+  `LIESMICH.txt` came with the merge into 2.0.)
 
 ## Not tested
 
@@ -83,7 +126,9 @@ the AppImage, a build on Arch without FBX (GCC 16, Qt 5.15.19).
   (seen with `--armory <url> --shot`). Same code on Windows.
 - On a 1280x720 screen the window opens larger than the screen.
 - `--appimage-extract-and-run` leaves the unpacked folder (245 MB) in `/tmp`.
-- `THIRD-PARTY-NOTICES.txt` in the installed tree is worded for the Windows package.
+- `THIRD-PARTY-NOTICES.txt` in the installed tree is worded for the Windows package. Since
+  2.0 it points to `THIRD-PARTY-NOTICES-LINUX.txt`, which the AppImage carries; a tree from
+  `cmake --install` has only the Windows text.
 - `log.txt` holds many `SQL error: table ... already exists` and customisation `ERROR`
   lines on every start. They come from the engine and were there before the port.
 - Uninitialised values were looked for only by filling the heap with different bytes

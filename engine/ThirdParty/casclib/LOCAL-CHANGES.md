@@ -109,6 +109,10 @@ hashes only with `CASC_STRICT_DATA_CHECK`, while a single-frame file has none.
   response did not come in completely (closed or reset by the server, timed out, or the
   response could not be stored) is closed and taken out of the socket cache, so that the next
   request connects anew. A failed allocation of the response buffer now sets an error.
+- `common/Sockets.cpp`, `CASC_SOCKET::ReadResponse`: a response that states no
+  `Content-Length` is cut off at `CASC_MAX_ONLINE_FILE_SIZE` (1 GiB) with
+  `ERROR_NOT_ENOUGH_MEMORY`. The size check after the header saw only responses that state
+  their length; one without it grew the buffer for as long as the sender kept sending (2.0).
 - `common/Sockets.cpp`, `CASC_SOCKET::Delete`: closes only a valid socket, and frees the
   address list, which leaked before.
 - `common/FileStream.cpp`, `BaseHttp_Open`: a failed connection sets

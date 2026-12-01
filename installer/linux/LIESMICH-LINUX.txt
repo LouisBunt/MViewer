@@ -24,7 +24,7 @@ Voraussetzungen
   libice, libsm, libglvnd, fontconfig, freetype2, harfbuzz, zlib, libgpg-error
   und e2fsprogs; mit KDE Plasma sind sie alle schon installiert.
 - FUSE (das Programm fusermount3, Paket fuse3), damit die Datei beim Start
-  eingehaengt werden kann. Ohne FUSE startet sie trotzdem, siehe unten.
+  eingehaengt werden kann. Ohne FUSE startet sie nicht von selbst, siehe unten.
 - Plattenplatz wie unter Windows; die AppImage-Datei selbst hat rund 44 MB.
 
 Qt, OpenSSL und das FBX SDK bringt die Datei mit. Ein installiertes Qt wird
@@ -50,17 +50,23 @@ Parameter werden einfach angehaengt:
     ./MViewer-<Version>-x86_64.AppImage 917116 --online eu --locale deDE
     ./MViewer-<Version>-x86_64.AppImage 917116 --online eu --shot orc.png
 
-Anders als unter Windows duerfen die Pfade in --shot, --export und --cache
-relativ sein; sie gelten ab dem Ordner, in dem der Befehl eingegeben wurde. Den
-Zielordner eines Exports legt das Programm nicht an, er muss schon da sein.
+Anders als unter Windows duerfen die Pfade in --shot, --export, --cache,
+--print-export und --handover relativ sein; sie gelten ab dem Ordner, in dem der
+Befehl eingegeben wurde. Den Zielordner eines Exports legt das Programm nicht
+an, er muss schon da sein.
 
-Ohne FUSE meldet die Datei "No suitable fusermount binary found" und entpackt
-sich stattdessen vor dem Start nach /tmp (rund 250 MB); das Programm laeuft dann
-von dort. Dasselbe laesst sich mit
+Ohne FUSE meldet die Datei "No suitable fusermount binary found ... Cannot
+mount AppImage, please check your FUSE setup" und beendet sich, ohne zu starten.
+Zwei Auswege:
+
+- fuse3 installieren (unter Arch und CachyOS: sudo pacman -S fuse3), dann
+  startet die Datei normal;
+- oder sie so starten, dann entpackt sie sich vor dem Start nach /tmp (rund
+  250 MB) und das Programm laeuft von dort:
 
     ./MViewer-<Version>-x86_64.AppImage --appimage-extract-and-run [Parameter]
 
-auch verlangen. Der entpackte Ordner /tmp/appimage_extracted_... bleibt nach
+Der entpackte Ordner /tmp/appimage_extracted_... bleibt nach
 dem Beenden liegen und wird beim naechsten Start wiederverwendet; wer den Platz
 braucht, loescht ihn von Hand.
 
@@ -107,8 +113,10 @@ Was unter Linux anders ist
 
 - Kein Setup, keine Deinstallation, keine Verknuepfungen ausser dem
   Menueeintrag oben.
-- Datei-Dialoge sind die von Qt, nicht die des Desktops. Sie oeffnen im zuletzt
-  benutzten Ordner, sonst im Benutzerordner.
+- Datei-Dialoge sind die von Qt, nicht die des Desktops, und ihre Beschriftung
+  ist englisch ("Look in", "File name", "Save", "Cancel"); der Rest des
+  Programms ist deutsch. Sie oeffnen im zuletzt benutzten Ordner, sonst im
+  Benutzerordner.
 - Das Fenster hat wie unter Windows keinen Rahmen des Systems. Verschieben an
   der Titelleiste, Groesse aendern am Griff unten rechts; an Bildschirmkanten
   rastet es nicht ein.
@@ -116,6 +124,11 @@ Was unter Linux anders ist
   Blender aus Flatpak oder Snap hat seinen Ordner woanders und wird nicht
   gefunden.
 - "Spieldaten-Quelle ..." > "Jetzt neu starten" startet die AppImage-Datei neu.
+- "An Formwerk uebergeben" sucht Formwerks Befehl formwerk-cli von selbst (im
+  Suchpfad, in ~/.local/bin und in /opt/Formwerk/resources/fern) und laesst ihn
+  die Datei ins laufende Formwerk laden. Der Uebergabe-Ordner liegt im
+  Dokumente-Ordner des Desktops unter MViewer/Formwerk-Uebergabe.
+- Ein Skriptlauf, der fehlschlaegt, endet mit Code 1.
 
 Stand der Pruefung: Das Paket ist unter Ubuntu 22.04 gebaut und unter Ubuntu
 22.04, Ubuntu 24.04 und einem aktuellen Arch Linux (glibc 2.44, Mesa 26, nur
