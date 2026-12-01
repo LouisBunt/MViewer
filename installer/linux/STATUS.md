@@ -139,13 +139,19 @@ that half zero outside Windows. Now:
 
 - A column declared `int64` or `uint64` is read at its full width by all three readers
   (`wdcfield.h`, `wdc1file.cpp`, `wdc2file.cpp`, `wdc3file.cpp`); no `#ifdef` is left there.
-  Columns of any other type go through the same code as before. In the bundled definitions
-  such columns are `ChrCustomizationReq.RaceMasks` (12.0), `ChrCustomizationReq.RaceMask`
-  (10.1) and `ItemSparse.AllowableRace` (9.2, 10.0, 10.1).
+  Columns of any other type are read in 32 bits as before, but since the change in the next
+  section no longer through the same code (see there for the two cases where the value
+  differs). In the bundled definitions the 64-bit columns are
+  `ChrCustomizationReq.RaceMasks` (12.0), `ChrCustomizationReq.RaceMask` (10.1) and
+  `ItemSparse.AllowableRace` (9.2, 10.0, 10.1). Up to 12.0.1 (layouts 6930BE3A and
+  EFC66872) the 12.0 field is still called `RaceMask`; `formerName="RaceMask"` in
+  `database.xml` lets `WoWDatabase::refreshStructures` find its position there. Checked only
+  against the `.dbd` file, no 12.0.0 or 12.0.1 client was at hand.
 - A race's bit in a mask comes from `ChrRaces.PlayableRaceBit`, not from its id
   (`RaceMask.h`, `CharDetails.cpp`). The definitions for 12.0 gain that column, two more of
   `ChrRaces` and `ChrCustomizationReq.ReqType`; the database cache is rebuilt once
-  (schema 14).
+  (schema 14; 15 since the reader changes below, so caches from versions in between are
+  rebuilt as well).
 - Choices whose requirement lacks flag 1 in `ReqType` are no longer offered on a race that
   players can be. Those are looks of creatures on a player model: "Primalist" eye colours,
   the eye shapes "Slit/Star/Glow", 19 of the orc's 35 skin colours, "Skardyn" on the
@@ -155,7 +161,18 @@ that half zero outside Windows. Now:
   It is off when the program starts, and nothing in the application calls it yet. With it
   on, the orc male is offered 34 skin colours instead of 15, 36 eye colours instead of 16
   and the three eye shapes; over the 25 characters of the run below, 4213 choices instead
-  of 3671, the ones offered without it among them in the same order.
+  of 3671, the ones offered without it among them in the same order (counted before the
+  next point). Whoever switches it on calls `chooseForOptionsWithoutChoice()` on the loaded
+  character, or the eye shape stays without a choice and the eye colours that act through
+  it change nothing.
+- A choice whose elements all wait for choices that are not offered is not offered either:
+  three of the male Tauren's six horn colours (1104, 1105, 1106), which belong to the horn
+  styles that are looks of creatures. No other choice in 12.1.5.70961 is affected.
+- The list of an option always contains the option's current choice. A saved look or an
+  Armory, Wowhead or MVLink import sets choices without asking whether they are offered;
+  the panel used to show the first entry of the list as chosen while the model wore the
+  other. An option without a choice is no longer saved as choice 0, and such lines in looks
+  saved in between are passed over when loading.
 
 Run on Linux against build 12.1.5.70961: all 1117 masks equal an independent reading of the
 table file; 23 characters and two in Demon Hunter mode keep their skin and every default
@@ -174,12 +191,33 @@ bytes behind the block came through: `ChrClasses.ID`, an id of one byte, was a d
 number above its lowest byte at every start. Fields are now read in place, as many bytes as
 they have (`wdcfield.h`), and nothing is allocated for it.
 
+Two kinds of column now read a different value than before, both the right one:
+
+- A bit-packed field that begins inside a byte and reaches into a fifth byte keeps its top
+  bits. In 12.1.5.70961 that is `ChrModel` fields 11 and 13 (32 bits from bit 253 and 285;
+  0x078CCCCD before, 0x3F8CCCCD, the float 1.1, now). `database.xml` does not read them, so
+  the database stays the same.
+- A 32-bit column on an uncompressed 64-bit field gives the lower half of the field; before,
+  `result & ((1ull << 64) - 1)` gave 0 on x86-64. No such column exists in the 45 non-sparse
+  tables of 12.1.5.70961; not checked against the definitions for 9.2 and 10.x.
+
 A second defect made a few `Mount` names differ from one start to the next. Records from the
-sections after a table's first have their texts in a buffer the reader does not look into;
-their names are meant to be empty. The address was worked out all the same and compared with
-the first section's buffer, and when the two buffers happened to lie that way, a piece of
-another record's text came back. Such records now have an empty text every time (15 of 1705
-in `Mount` and 57 of 23160 in `Creature` in build 12.1.5.70961).
+sections after a table's first have their texts in that section's own buffer, which the
+reader did not look into. The address was worked out all the same and compared with the
+first section's buffer, and when the two buffers happened to lie that way, a piece of
+another record's text came back. The reader now keeps, for each further section, where its
+string block lies and how far that is from the place a text field counts from, and reads the
+text there: all 15 such rows of 1705 in `Mount` and 26 of the 57 in `Creature` have their
+names now, the two `Mount` names an independent decoder had read among them. 31 `Creature`
+rows stay empty; whether the file holds names for them was not checked. No other value in
+the database changes.
+
+The readers also take the size of a field, its place in the record and its pallet index from
+the table file without trusting them: a field that would lie outside its record or its
+pallet block, a pallet index whose block would overflow when multiplied, or a copy-table row
+that names a record that does not exist reads as 0 (an empty text) instead of being read.
+A table that is cut short or lies about the size of a block (a section, a field's share of
+the common data) can still make `open()` read too far; that is older and not changed.
 
 Run on Linux against that build: AddressSanitizer reported three reads past a block and
 23.7 MB in 9.7 million blocks never freed while the database was built, and afterwards none
@@ -187,6 +225,15 @@ of either from the readers. Three databases built one after the other are the sa
 for byte. Against three databases from before, all 47 tables are equal in every row except
 `ChrClasses.ID` (now 1 to 15) and the `Mount` names that had picked up text. Only the WDC3
 reader ran; this build has no table in the two older formats. Not compiled with MSVC.
+
+After the texts of further sections and the limits above (schema 15): a clean build, the six
+tests, and two runs from an empty data folder (orc male 917116, human male 1011653) build the
+same database byte for byte; the human's picture is the same as before, the orc's the default
+orc of the earlier runs. The reader sources alone, with AddressSanitizer, on tables with one
+member of one field description set to an extreme (ChrCustomizationReq, Mount, ChrModel,
+ChrRaces, Creature): no read outside a block from the field reading; what is left
+comes from `open()` (an oversized common-data share). WDC1 and WDC2 ran only on hand-built
+tables in a review. Not compiled with MSVC.
 
 ## For the merge
 
