@@ -19,8 +19,9 @@
 /*
  * PartsReport.cpp -- see PartsReport.h for the file this writes and who reads it.
  *
- * The German words are UTF-8 in plain (narrow) string literals: the plugin is compiled with
- * /utf-8, and so must be whatever else compiles this file with MSVC.
+ * The German words are UTF-8, spelled as byte escapes in plain (narrow) string literals: the
+ * file stays ASCII and means the same to every compiler, with or without /utf-8 -- tests/
+ * compiles it without.
  */
 
 #include "PartsReport.h"
@@ -44,9 +45,9 @@ namespace
     "haende", "waffe", "schildhand", "umhang", "wappenrock", "koecher"
   };
   const char* const SLOT_LABELS[] = {
-    "Kopf", "Schulter", "Füße", "Gürtel", "Hemd", "Beine", "Brust",
-    "Armschienen", "Hände", "Waffe", "Schildhand", "Umhang", "Wappenrock",
-    "Köcher"
+    "Kopf", "Schulter", "F\xC3\xBC\xC3\x9F" "e", "G\xC3\xBC" "rtel", "Hemd", "Beine", "Brust",
+    "Armschienen", "H\xC3\xA4" "nde", "Waffe", "Schildhand", "Umhang", "Wappenrock",
+    "K\xC3\xB6" "cher"
   };
   const int SLOTS = (int)(sizeof(SLOT_WORDS) / sizeof(SLOT_WORDS[0]));
   // CharSlots: CS_HAND_RIGHT, CS_HAND_LEFT.
@@ -187,7 +188,7 @@ std::string partName(int slot, Side side, int itemId)
   if (side != Middle && slot != SLOT_HAND_RIGHT && slot != SLOT_HAND_LEFT)
     name += std::string(" ") + sideWord(side);
   if (itemId > 0)
-    name += " – Item " + integer(itemId);
+    name += " \xE2\x80\x93" " Item " + integer(itemId);
   return name;
 }
 

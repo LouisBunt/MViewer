@@ -19,9 +19,9 @@
 /*
  * PrintRecipe.cpp -- see PrintRecipe.h for the keys and why they are checked in one place.
  *
- * The messages are German with real umlauts, as UTF-8 in plain (narrow) string literals: the
- * plugin is compiled with /utf-8, and so must be whatever else compiles this file with MSVC.
- * Wide literals spell their umlauts as \u escapes, which need no such switch.
+ * The messages are German with real umlauts, spelled as UTF-8 byte escapes in plain (narrow)
+ * string literals, and wide literals spell theirs as \u escapes: the file stays ASCII and
+ * means the same to every compiler, with or without /utf-8 -- tests/ compiles it without.
  */
 
 #include "PrintRecipe.h"
@@ -186,6 +186,43 @@ namespace
     return out.str();
   }
 
+  // A number in a German sentence: decimal comma, at most `decimals` places with trailing
+  // zeros dropped, thousands grouped with a point from five digits on (as Duden writes
+  // them: "1500", "10.000"). Only for messages; toParameters() keeps plain(), which a
+  // machine reads back.
+  std::string shown(double v, int decimals)
+  {
+    if (!std::isfinite(v))
+      return "?";
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out.setf(std::ios::fixed, std::ios::floatfield);
+    out.precision(decimals);
+    out << std::fabs(v);
+    std::string digits = out.str();
+    std::string whole = digits, fraction;
+    const size_t point = digits.find('.');
+    if (point != std::string::npos)
+    {
+      whole = digits.substr(0, point);
+      fraction = digits.substr(point + 1);
+    }
+    while (!fraction.empty() && fraction[fraction.size() - 1] == '0')
+      fraction.erase(fraction.size() - 1);
+    std::string grouped;
+    for (size_t k = 0; k < whole.size(); k++)
+    {
+      if (whole.size() > 4 && k > 0 && (whole.size() - k) % 3 == 0)
+        grouped += '.';
+      grouped += whole[k];
+    }
+    std::string text = grouped + (fraction.empty() ? std::string() : "," + fraction);
+    // "-0" for a value that rounds to nothing would be a number nobody means.
+    if (v < 0.0 && text.find_first_not_of("0,.") != std::string::npos)
+      text = "-" + text;
+    return text;
+  }
+
   std::wstring wide(const std::string& ascii)
   {
     return std::wstring(ascii.begin(), ascii.end());
@@ -197,7 +234,7 @@ namespace
     std::wstring shown = raw;
     if (shown.size() > 40)
       shown = shown.substr(0, 40) + L"\u2026";
-    return "„" + toUtf8(shown) + "“";
+    return "\xE2\x80\x9E" + toUtf8(shown) + "\xE2\x80\x9C";
   }
 
   // The value of a key, trimmed; empty when the key is not set.
@@ -217,7 +254,7 @@ namespace
     double v = 0.0;
     if (!wholeNumber(raw, v) || !(v >= lo && v <= hi))
       return fail(err, std::string(what) + " " + quoted(raw) + " ist keine Zahl zwischen "
-                         + plain(lo) + " und " + plain(hi) + unit + ".");
+                         + shown(lo, 3) + " und " + shown(hi, 3) + unit + ".");
     out = v;
     return true;
   }
@@ -286,7 +323,7 @@ bool operator==(const Recipe& a, const Recipe& b)
 {
   return a.fit == b.fit && a.heightMm == b.heightMm && a.bodyMm == b.bodyMm
          && a.finePct == b.finePct && a.mmPerUnit == b.mmPerUnit && a.parts == b.parts
-         && a.slots == b.slots && a.withBody == b.withBody && a.wallMm == b.wallMm
+         && a.slotNumbers == b.slotNumbers && a.withBody == b.withBody && a.wallMm == b.wallMm
          && a.refine == b.refine && a.split == b.split && a.bedMm[0] == b.bedMm[0]
          && a.bedMm[1] == b.bedMm[1] && a.bedMm[2] == b.bedMm[2] && a.marginMm == b.marginMm
          && a.dryRun == b.dryRun;
@@ -319,8 +356,8 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
       size_t pos = 0;
       double v = 0.0;
       if (!readNumber(it->second, pos, v) || !(v >= MIN_HEIGHT_MM && v <= MAX_HEIGHT_MM))
-        return fail(err, "Druckhöhe " + quoted(it->second) + " ist keine Zahl zwischen "
-                           + plain(MIN_HEIGHT_MM) + " und " + plain(MAX_HEIGHT_MM) + " mm.");
+        return fail(err, "Druckh\xC3\xB6" "he " + quoted(it->second) + " ist keine Zahl zwischen "
+                           + shown(MIN_HEIGHT_MM, 3) + " und " + shown(MAX_HEIGHT_MM, 3) + " mm.");
       r.heightMm = v;
     }
   }
@@ -334,16 +371,16 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
     else if (raw == L"faktor")
       r.fit = FitFactor;
     else
-      return fail(err, "Maßart " + quoted(raw)
-                         + " gibt es nicht. Möglich sind hoehe, koerper und faktor.");
+      return fail(err, "Ma\xC3\x9F" "art " + quoted(raw)
+                         + " gibt es nicht. M\xC3\xB6" "glich sind hoehe, koerper und faktor.");
   }
 
-  if (!numberIn(p, L"fit.body_mm", "Körpergröße", 300.0, 3000.0, " mm",
+  if (!numberIn(p, L"fit.body_mm", "K\xC3\xB6" "rpergr\xC3\xB6\xC3\x9F" "e", 300.0, 3000.0, " mm",
                 r.bodyMm, err))
     return false;
   if (!numberIn(p, L"fit.fine_pct", "Feinanpassung", 80.0, 125.0, " %", r.finePct, err))
     return false;
-  if (!numberIn(p, L"fit.mm_per_unit", "Maßstab", 1.0, 10000.0,
+  if (!numberIn(p, L"fit.mm_per_unit", "Ma\xC3\x9F" "stab", 1.0, 10000.0,
                 " mm je Modelleinheit", r.mmPerUnit, err))
     return false;
 
@@ -355,7 +392,7 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
       r.parts = PartsEach;
     else
       return fail(err, "Aufteilung " + quoted(raw)
-                         + " gibt es nicht. Möglich sind eins und teile.");
+                         + " gibt es nicht. M\xC3\xB6" "glich sind eins und teile.");
   }
 
   {
@@ -387,12 +424,12 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
         slot = slot * 10 + (int)(word[k] - L'0');
       }
       if (!digitsOnly || slot >= SLOT_COUNT)
-        return fail(err, "Teileliste: " + quoted(word) + " ist kein Ausrüstungsplatz "
-                           "(0 bis " + plain(SLOT_COUNT - 1) + " oder koerper).");
-      r.slots.push_back(slot);
+        return fail(err, "Teileliste: " + quoted(word) + " ist kein Ausr\xC3\xBC" "stungsplatz "
+                           "(0 bis " + shown(SLOT_COUNT - 1, 0) + " oder koerper).");
+      r.slotNumbers.push_back(slot);
     }
-    std::sort(r.slots.begin(), r.slots.end());
-    r.slots.erase(std::unique(r.slots.begin(), r.slots.end()), r.slots.end());
+    std::sort(r.slotNumbers.begin(), r.slotNumbers.end());
+    r.slotNumbers.erase(std::unique(r.slotNumbers.begin(), r.slotNumbers.end()), r.slotNumbers.end());
   }
 
   {
@@ -402,8 +439,8 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
     {
       // 0 switches the wall off; below 0.4 mm no nozzle lays a wall at all.
       if (!wholeNumber(raw, v) || !(v == 0.0 || (v >= 0.4 && v <= 20.0)))
-        return fail(err, "Wandstärke " + quoted(raw)
-                           + " ist weder 0 (aus) noch eine Zahl zwischen 0.4 und 20 mm.");
+        return fail(err, "Wandst\xC3\xA4" "rke " + quoted(raw)
+                           + " ist weder 0 (aus) noch eine Zahl zwischen 0,4 und 20 mm.");
       r.wallMm = v;
     }
   }
@@ -414,7 +451,7 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
     if (!raw.empty())
     {
       if (!wholeNumber(raw, v) || !(v == 0.0 || v == 1.0 || v == 2.0))
-        return fail(err, "Glättung " + quoted(raw) + " ist keine der Stufen 0, 1 oder 2.");
+        return fail(err, "Gl\xC3\xA4" "ttung " + quoted(raw) + " ist keine der Stufen 0, 1 oder 2.");
       r.refine = (int)v;
     }
   }
@@ -443,7 +480,7 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
       }
       if (!ok || pos != raw.size())
         return fail(err, "Druckraum " + quoted(raw) + " ist nicht von der Form 256x256x256 "
-                           "(drei Maße zwischen 20 und 10000 mm).");
+                           "(drei Ma\xC3\x9F" "e zwischen 20 und 10000 mm).");
       for (int axis = 0; axis < 3; axis++)
         r.bedMm[axis] = bed[axis];
     }
@@ -459,9 +496,9 @@ bool parse(const Parameters& p, Recipe& out, std::string* err)
   {
     const double least = (std::min)((std::min)(r.bedMm[0], r.bedMm[1]), r.bedMm[2]);
     if (!(least - 2.0 * r.marginMm >= 10.0))
-      return fail(err, "Der Druckraum ist mit " + plain(r.marginMm) + " mm Rand auf jeder "
-                         "Seite zu klein zum Zerteilen (" + plain(r.bedMm[0]) + " × "
-                         + plain(r.bedMm[1]) + " × " + plain(r.bedMm[2]) + " mm).");
+      return fail(err, "Der Druckraum ist mit " + shown(r.marginMm, 2) + " mm Rand auf jeder "
+                         "Seite zu klein zum Zerteilen (" + shown(r.bedMm[0], 2) + " \xC3\x97" " "
+                         + shown(r.bedMm[1], 2) + " \xC3\x97" " " + shown(r.bedMm[2], 2) + " mm).");
   }
 
   out = r;
@@ -477,16 +514,16 @@ Parameters toParameters(const Recipe& r)
   p[L"fit.fine_pct"] = wide(plain(r.finePct));
   p[L"fit.mm_per_unit"] = wide(plain(r.mmPerUnit));
   p[L"parts.mode"] = r.parts == PartsEach ? L"teile" : L"eins";
-  std::wstring slots;
-  for (size_t k = 0; k < r.slots.size(); k++)
+  std::wstring list;
+  for (size_t k = 0; k < r.slotNumbers.size(); k++)
   {
-    if (!slots.empty())
-      slots += L",";
-    slots += wide(plain((double)r.slots[k]));
+    if (!list.empty())
+      list += L",";
+    list += wide(plain((double)r.slotNumbers[k]));
   }
   if (r.withBody)
-    slots += slots.empty() ? L"koerper" : L",koerper";
-  p[L"parts.slots"] = slots;
+    list += list.empty() ? L"koerper" : L",koerper";
+  p[L"parts.slots"] = list;
   p[L"prep.wall_mm"] = wide(plain(r.wallMm));
   p[L"prep.refine"] = wide(plain((double)r.refine));
   p[L"prep.split"] = r.split ? L"1" : L"0";
@@ -517,21 +554,19 @@ bool mmPerUnit(const Recipe& r, double extentUnits, double bodyHeightUnits, doub
   else if (r.fit == FitBody)
   {
     if (!(bodyHeightUnits > 1e-9) || !std::isfinite(bodyHeightUnits))
-      return fail(err, "Die Körpergröße lässt sich nur an einem "
-                       "Charakter messen, und an diesem Modell ist kein Körper zu finden. "
-                       "Einen Charakter laden oder „Figur“ wählen.");
+      return fail(err, "Die K\xC3\xB6" "rpergr\xC3\xB6\xC3\x9F" "e l\xC3\xA4" "sst sich nur an einem "
+                       "Charakter messen, und an diesem Modell ist kein K\xC3\xB6" "rper zu finden. "
+                       "Einen Charakter laden oder \xE2\x80\x9E" "Figur\xE2\x80\x9C" " w\xC3\xA4" "hlen.");
     f = r.bodyMm / bodyHeightUnits;
     if (!(f >= MIN_BODY_MM_PER_UNIT && f <= MAX_BODY_MM_PER_UNIT))
     {
-      std::ostringstream text;
-      text.imbue(std::locale::classic());
-      text.precision(4);
-      text << "Aus " << r.bodyMm << " mm Körpergröße und einem Modell von "
-           << bodyHeightUnits << " Einheiten Höhe ergibt sich ein Maßstab von " << f
-           << " mm je Einheit. Brauchbar sind " << MIN_BODY_MM_PER_UNIT << " bis "
-           << MAX_BODY_MM_PER_UNIT << ": Das Modell ist kein aufrecht stehender Charakter, "
-           << "oder die Körpergröße stimmt nicht. Nichts geschrieben.";
-      return fail(err, text.str());
+      return fail(err, "Aus " + shown(r.bodyMm, 1) + " mm K\xC3\xB6" "rpergr\xC3\xB6\xC3\x9F" "e und "
+                       "einem Modell von " + shown(bodyHeightUnits, 2) + " Einheiten H\xC3\xB6" "he "
+                       "ergibt sich ein Ma\xC3\x9F" "stab von " + shown(f, 0) + " mm je Einheit. "
+                       "Brauchbar sind " + shown(MIN_BODY_MM_PER_UNIT, 0) + " bis "
+                       + shown(MAX_BODY_MM_PER_UNIT, 0) + ": Das Modell ist kein aufrecht stehender "
+                       "Charakter, oder die K\xC3\xB6" "rpergr\xC3\xB6\xC3\x9F" "e stimmt nicht. "
+                       "Nichts geschrieben.");
     }
     f *= r.finePct / 100.0;
   }
@@ -540,7 +575,7 @@ bool mmPerUnit(const Recipe& r, double extentUnits, double bodyHeightUnits, doub
     f = r.mmPerUnit * r.finePct / 100.0;
   }
   if (!(f > 0.0) || !std::isfinite(f))
-    return fail(err, "Der Maßstab ist keine brauchbare Zahl -- nichts zu skalieren.");
+    return fail(err, "Der Ma\xC3\x9F" "stab ist keine brauchbare Zahl -- nichts zu skalieren.");
   factor = f;
   return true;
 }

@@ -70,7 +70,10 @@ namespace PrintPipeline
                      // skirt, hair cards. Part of the figure, thickened when it really is one
     Merged = 2,      // an equipment piece whose geometry is merged into the character mesh
     Attached = 3,    // an equipment piece that is a model of its own on an attachment point
-    Model = 4        // a model that is not a character: a creature, an object, in one part
+    Model = 4,       // a model that is not a character: a creature, an object, in one part
+    ItemModel = 5    // a model from the game's item folders shown on its own: a helmet or a
+                     // weapon without a wearer. One part, treated like an equipment piece
+                     // (a wall where it is open, not cut without one)
   };
 
   struct Part
@@ -167,9 +170,13 @@ namespace PrintPipeline
   // then per part scale, weld, smooth and give equipment and real sheets a wall; join what
   // belongs into one object, put the whole set on the plate with ONE shift, cut objects
   // that are too large, write, read every file back, write the parts report.
+  //  - Scale comes before weld (the plan's list has them the other way round): the weld
+  //    tolerance WELD_EPS_MM is a distance on the print; a fixed tolerance in model units
+  //    would be a different distance at every scale.
   //
   //  - parts "eins": everything in `in` as one object. "teile": one object per equipment
-  //    piece (all of them, or those in recipe.slots), the body only when asked for by name.
+  //    piece (all of them, or those in recipe.slotNumbers), the body only when asked for by
+  //    name ("koerper" alone: the body alone).
   //    A model that is not a character is one object either way.
   //  - A target of .3mf gets all objects in that one file. Any other target is STL: "eins"
   //    writes the target itself unless the figure was cut; the pieces of a cut and every
@@ -188,10 +195,12 @@ namespace PrintPipeline
 
   // The parts report for an export that took the path of 1.x: one part, the file that was
   // read back. `fit` is what legacyFit() returned, `triangles` and `bounds` what the file
-  // holds.
+  // holds, `hints` the warnings the exporter raised (UTF-8), in its order: the print page and
+  // the hand-over read them from the report, not from the dialog text.
   PartsReport::Report legacyReport(const Input& in, const PrintRecipe::Recipe& recipe,
                                    const Target& target, const LegacyFit& fit,
-                                   uint64_t triangles, const PrintMesh::Bounds& bounds);
+                                   uint64_t triangles, const PrintMesh::Bounds& bounds,
+                                   const std::vector<std::string>& hints);
 
   // Writes a parts report under reportName(target). False with a German sentence in *err
   // (may be null) when the file cannot be written.

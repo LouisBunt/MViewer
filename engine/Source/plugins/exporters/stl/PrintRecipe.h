@@ -36,7 +36,8 @@
  *   fit.fine_pct     80..125, default 100           koerper, faktor: fine adjustment
  *   fit.mm_per_unit  1..10000, default 914.4        faktor: millimetres per model unit
  *   parts.mode       eins | teile                   one piece, or one per equipment piece
- *   parts.slots      "0,1,9"                        teile: CharSlots numbers; empty = all
+ *   parts.slots      "0,1,9"                        teile: CharSlots numbers, "koerper" for the
+ *                                                  body; empty = every piece
  *   prep.wall_mm     0 or 0.4..20, default 0        wall for surfaces without thickness
  *   prep.refine      0..2, default 0                levels of smoothing
  *   prep.split       0 | 1                          cut to the build volume
@@ -101,8 +102,10 @@ namespace PrintRecipe
     double mmPerUnit = DEFAULT_MM_PER_UNIT;
 
     PartsMode parts = PartsOne;
-    // Sorted, each slot once. Empty: every equipment piece that has geometry of its own.
-    std::vector<int> slots;
+    // parts.slots: sorted, each slot once. Empty, and withBody false: every equipment piece
+    // that has geometry of its own. (Not called "slots": Qt defines that word away wherever
+    // its headers are in.)
+    std::vector<int> slotNumbers;
     // parts.slots also named "koerper": the body is written as a part of its own.
     bool withBody = false;
 
@@ -141,7 +144,11 @@ namespace PrintRecipe
   //            along the axis the height applies to. The fine adjustment is not applied: a
   //            figure asked for at 200 mm is 200 mm.
   //   koerper: bodyMm / bodyHeightUnits, the height of the character's body in model units,
-  //            refused outside MIN/MAX_BODY_MM_PER_UNIT; then the fine adjustment.
+  //            refused outside MIN/MAX_BODY_MM_PER_UNIT; then the fine adjustment. The range
+  //            is checked BEFORE the fine adjustment on purpose: it guards the body
+  //            measurement against a model that is no upright character, while fine_pct
+  //            (itself held to 80..125) is the wearer's deliberate correction, so 1490 at
+  //            125 % gives 1862.5 and is used as asked.
   //   faktor:  mmPerUnit, then the fine adjustment.
   // Returns false with a German sentence in *err when the measure the mode needs is missing
   // (not a positive finite number) or the result is out of range.

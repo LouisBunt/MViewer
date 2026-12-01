@@ -19,9 +19,10 @@
 /*
  * PrintPipeline.cpp -- see PrintPipeline.h for what happens here and why not in the exporter.
  *
- * The sentences for the user are German with real umlauts, as UTF-8 in plain (narrow) string
- * literals: the plugin is compiled with /utf-8, and so must be whatever else compiles this
- * file with MSVC.
+ * The sentences for the user are German with real umlauts, spelled as UTF-8 byte escapes
+ * (a literal is closed after each escape so that no following letter is read as part of it):
+ * the file stays ASCII and means the same to every compiler, with or without /utf-8 --
+ * tests/ compiles it without.
  */
 
 #include "PrintPipeline.h"
@@ -71,8 +72,8 @@ namespace
         valid = true;
         return;
       }
-      lo = glm::min(lo, p);
-      hi = glm::max(hi, p);
+      lo = (glm::min)(lo, p);
+      hi = (glm::max)(hi, p);
     }
     void take(const Box& b)
     {
@@ -164,10 +165,16 @@ namespace
 
   std::string boxText(const glm::vec3& size)
   {
-    return german(size.x, 0) + " × " + german(size.y, 0) + " × " + german(size.z, 0) + " mm";
+    return german(size.x, 0) + " \xC3\x97" " " + german(size.y, 0) + " \xC3\x97" " " + german(size.z, 0) + " mm";
   }
 
   bool isEquipment(Kind kind) { return kind == Merged || kind == Attached; }
+
+  // A piece someone wears or holds: given a wall where it is open, and never cut while it is a
+  // bare surface. The body and a creature are neither.
+  bool isPiece(Kind kind) { return isEquipment(kind) || kind == ItemModel; }
+
+  bool isLoneModel(Kind kind) { return kind == Model || kind == ItemModel; }
 
   // An object on its way into a file.
   struct Piece
@@ -193,7 +200,7 @@ namespace
     if (isEquipment(p.kind))
       return PartsReport::partName(p.slot, p.side, p.itemId);
     if (p.kind == Body)
-      return "Körper";
+      return "K\xC3\xB6" "rper";
     if (!p.label.empty())
       return p.label;
     return in.modelName.empty() ? std::string("Modell") : in.modelName;
@@ -210,8 +217,8 @@ namespace
     while (done > 0 && !PrintRefine::loopSubdivide(m.v, m.i, done))
       done--;
     if (done < levels)
-      hints.push_back(title + ": Glätten nur in " + count((uint64_t)done) + " statt "
-                      + count((uint64_t)levels) + " Stufen, sonst wären es zu viele Dreiecke.");
+      hints.push_back(title + ": Gl\xC3\xA4" "tten nur in " + count((uint64_t)done) + " statt "
+                      + count((uint64_t)levels) + " Stufen, sonst w\xC3\xA4" "ren es zu viele Dreiecke.");
     if (done == 0)
       return 0;
 
@@ -238,7 +245,7 @@ namespace
     {
       const float now = is[a] * back;
       if (a != axis && was[a] - now > 1.0f && was[a] - now > 0.02f * was[a])
-        hints.push_back(title + ": durch das Glätten in " + AXIS_NAMES[a] + " um "
+        hints.push_back(title + ": durch das Gl\xC3\xA4" "tten in " + AXIS_NAMES[a] + " um "
                         + german(100.0 * (was[a] - now) / was[a], 0) + " % schmaler ("
                         + german(now, 0) + " statt " + german(was[a], 0) + " mm).");
     }
@@ -252,8 +259,8 @@ namespace
     std::string warn;
     if (!PrintShell::offsetShell(m.v, m.i, (float)wallMm, true, &warn))
     {
-      hints.push_back(title + ": Die Wandstärke ließ sich nicht aufbauen, das Teil ist "
-                      "unverändert.");
+      hints.push_back(title + ": Die Wandst\xC3\xA4" "rke lie\xC3\x9F" " sich nicht aufbauen, das Teil ist "
+                      "unver\xC3\xA4" "ndert.");
       return false;
     }
     if (!warn.empty())
@@ -278,18 +285,18 @@ namespace
     // out as a filled dome and a ring with a lid (PrintCut.h). It is written whole.
     if (whole.equipmentOnly && whole.wallMm <= 0.0 && !MeshOps::watertight(whole.mesh))
     {
-      hints.push_back(whole.name + ": zu groß für den Druckraum (" + boxText(box.size())
-                      + "), aber nicht zerteilt. Zerteilen braucht eine Wandstärke: Ohne sie "
-                      "ist das Teil eine Fläche ohne Inneres.");
+      hints.push_back(whole.name + ": zu gro\xC3\x9F" " f\xC3\xBC" "r den Druckraum (" + boxText(box.size())
+                      + "), aber nicht zerteilt. Zerteilen braucht eine Wandst\xC3\xA4" "rke: Ohne sie "
+                      "ist das Teil eine Fl\xC3\xA4" "che ohne Inneres.");
       out.push_back(whole);
       return;
     }
     const std::vector<glm::vec4> planes = PrintCut::planSplit(box.lo, box.hi, bed, margin);
     if (planes.empty())
     {
-      hints.push_back(whole.name + ": zu groß für den Druckraum (" + boxText(box.size())
-                      + ") und nicht in höchstens " + count((uint64_t)PrintCut::MAX_SPLIT_PARTS)
-                      + " Stücke zu zerteilen. Unzerteilt geschrieben.");
+      hints.push_back(whole.name + ": zu gro\xC3\x9F" " f\xC3\xBC" "r den Druckraum (" + boxText(box.size())
+                      + ") und nicht in h\xC3\xB6" "chstens " + count((uint64_t)PrintCut::MAX_SPLIT_PARTS)
+                      + " St\xC3\xBC" "cke zu zerteilen. Unzerteilt geschrieben.");
       out.push_back(whole);
       return;
     }
@@ -341,6 +348,13 @@ namespace
     for (size_t k = 0; k < pieces.size(); k++)
       if (!pieces[k].i.empty())
         made++;
+    if (made == 0)
+    {
+      // Nothing usable came out of the cuts; the part is written whole rather than lost.
+      hints.push_back(whole.name + ": lie\xC3\x9F" " sich nicht zerteilen. Unzerteilt geschrieben.");
+      out.push_back(whole);
+      return;
+    }
     size_t number = 0;
     for (size_t k = 0; k < pieces.size(); k++)
     {
@@ -350,7 +364,7 @@ namespace
       Piece piece = whole;
       piece.mesh.v.swap(pieces[k].v);
       piece.mesh.i.swap(pieces[k].i);
-      piece.name = whole.name + " (Stück " + count((uint64_t)number) + " von "
+      piece.name = whole.name + " (St\xC3\xBC" "ck " + count((uint64_t)number) + " von "
                    + count((uint64_t)made) + ")";
       piece.cutFrom = whole.name;
       piece.meant = Box();
@@ -359,11 +373,11 @@ namespace
     if (openCuts > 0)
       hints.push_back(whole.name + ": " + count((uint64_t)openCuts) + " von "
                       + count((uint64_t)cuts) + " Schnitten gingen durch eine Stelle, an der "
-                      "das Teil nicht geschlossen ist. Die Stücke sind dort offen.");
+                      "das Teil nicht geschlossen ist. Die St\xC3\xBC" "cke sind dort offen.");
     if (whole.hasBareSheet)
-      hints.push_back(whole.name + ": enthält Flächen ohne Wandstärke. Wo ein Schnitt sie "
+      hints.push_back(whole.name + ": enth\xC3\xA4" "lt Fl\xC3\xA4" "chen ohne Wandst\xC3\xA4" "rke. Wo ein Schnitt sie "
                       "ringsum trifft, hat er sie mit einem Deckel verschlossen. Mit "
-                      "Wandstärke exportieren.");
+                      "Wandst\xC3\xA4" "rke exportieren.");
   }
 
   bool fail(Outcome& outcome, const std::string& why)
@@ -574,9 +588,11 @@ bool writeReport(Files& files, const Target& target, const PartsReport::Report& 
 
 PartsReport::Report legacyReport(const Input& in, const PrintRecipe::Recipe& recipe,
                                  const Target& target, const LegacyFit& fit,
-                                 uint64_t triangles, const PrintMesh::Bounds& bounds)
+                                 uint64_t triangles, const PrintMesh::Bounds& bounds,
+                                 const std::vector<std::string>& hints)
 {
   PartsReport::Report report;
+  report.hinweise = hints;
   describeFit(recipe, report);
   describeModel(in, report);
   report.mmProEinheit = fit.extentUnits > 0.0 ? recipe.heightMm / fit.extentUnits : 0.0;
@@ -585,7 +601,7 @@ PartsReport::Report legacyReport(const Input& in, const PrintRecipe::Recipe& rec
   PartsReport::Entry e;
   e.datei = target.fileName;
   const bool figure = in.character && in.bodyShown;
-  e.objekt = figure ? "Figur" : in.character ? "Ausrüstung"
+  e.objekt = figure ? "Figur" : in.character ? "Ausr\xC3\xBC" "stung"
              : in.modelName.empty() ? std::string("Modell") : in.modelName;
   e.slot = -1;
   e.slotWord = in.character ? "figur" : "modell";
@@ -616,6 +632,8 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
   const bool each = recipe.parts == PrintRecipe::PartsEach;
 
   // --- which parts ------------------------------------------------------------------------
+  // An empty list means every piece; "koerper" alone means the body alone.
+  const bool everyPiece = recipe.slotNumbers.empty() && !recipe.withBody;
   std::vector<size_t> chosen;
   bool any = false;
   for (size_t k = 0; k < in.parts.size(); k++)
@@ -628,10 +646,11 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     if (each)
     {
       if (isEquipment(p.kind))
-        take = recipe.slots.empty()
-               || std::find(recipe.slots.begin(), recipe.slots.end(), p.slot) != recipe.slots.end();
-      else if (p.kind == Model)
-        take = recipe.slots.empty();
+        take = everyPiece
+               || std::find(recipe.slotNumbers.begin(), recipe.slotNumbers.end(), p.slot)
+                    != recipe.slotNumbers.end();
+      else if (isLoneModel(p.kind))
+        take = everyPiece;
       else
         take = recipe.withBody;
     }
@@ -642,11 +661,11 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     return fail(outcome, "Nichts zu exportieren: kein sichtbares Teil mit druckbarer "
                          "Geometrie. Modell oder Teil einblenden.");
   if (chosen.empty())
-    return fail(outcome, recipe.slots.empty() && !recipe.withBody
-                           ? "Nichts zu exportieren: Der Charakter trägt kein Teil mit eigener "
-                             "Geometrie. Kleidung, die nur auf den Körper gemalt ist, ist kein "
+    return fail(outcome, everyPiece
+                           ? "Nichts zu exportieren: Der Charakter tr\xC3\xA4" "gt kein Teil mit eigener "
+                             "Geometrie. Kleidung, die nur auf den K\xC3\xB6" "rper gemalt ist, ist kein "
                              "Druckteil."
-                           : "Nichts zu exportieren: Keines der gewählten Teile hat eigene "
+                           : "Nichts zu exportieren: Keines der gew\xC3\xA4" "hlten Teile hat eigene "
                              "Geometrie.");
 
   // --- the one scale ----------------------------------------------------------------------
@@ -694,7 +713,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     }
     if (r.mesh.i.empty())
     {
-      hints.push_back(title + ": Nach dem Verschweißen bleibt keine Fläche übrig, "
+      hints.push_back(title + ": Nach dem Verschwei\xC3\x9F" "en bleibt keine Fl\xC3\xA4" "che \xC3\xBC" "brig, "
                       "weggelassen.");
       continue;
     }
@@ -702,17 +721,17 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
 
     const bool sheet = p.kind == BodySheet
                        && PrintMesh::openEdgeRatio(r.mesh.i.data(), r.mesh.i.size()) > SHEET_SHARE;
-    if (recipe.wallMm > 0.0 && (isEquipment(p.kind) || sheet))
+    if (recipe.wallMm > 0.0 && (isPiece(p.kind) || sheet))
       r.walled = thicken(r.mesh, recipe.wallMm, title, hints);
     scrub(r.mesh);
     if (r.mesh.i.empty())
     {
-      hints.push_back(title + ": Nach der Aufbereitung bleibt keine Fläche übrig, "
+      hints.push_back(title + ": Nach der Aufbereitung bleibt keine Fl\xC3\xA4" "che \xC3\xBC" "brig, "
                       "weggelassen.");
       continue;
     }
 
-    if (!r.walled && (isEquipment(p.kind) || sheet) && !MeshOps::watertight(r.mesh))
+    if (!r.walled && (isPiece(p.kind) || sheet) && !MeshOps::watertight(r.mesh))
     {
       if (MeshOps::openEdges(r.mesh) == 0)
         twoSided.push_back(title);
@@ -725,7 +744,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     ready.push_back(std::move(r));
   }
   if (ready.empty())
-    return fail(outcome, "Nach dem Verschweißen bleibt keine Geometrie übrig -- nichts "
+    return fail(outcome, "Nach dem Verschwei\xC3\x9F" "en bleibt keine Geometrie \xC3\xBC" "brig -- nichts "
                          "geschrieben.");
 
   // --- objects ----------------------------------------------------------------------------
@@ -736,7 +755,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
   for (size_t k = 0; k < ready.size(); k++)
   {
     const Part& p = in.parts[ready[k].part];
-    const bool own = each && (isEquipment(p.kind) || p.kind == Model);
+    const bool own = each && (isEquipment(p.kind) || isLoneModel(p.kind));
     int at = -1;
     if (own)
     {
@@ -758,12 +777,12 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
         Piece piece;
         if (each)
         {
-          piece.name = "Körper";
+          piece.name = "K\xC3\xB6" "rper";
           piece.slotWord = "koerper";
         }
         else
         {
-          piece.name = figure ? "Figur" : in.character ? "Ausrüstung"
+          piece.name = figure ? "Figur" : in.character ? "Ausr\xC3\xBC" "stung"
                        : in.modelName.empty() ? std::string("Modell") : in.modelName;
           piece.slotWord = in.character ? "figur" : "modell";
         }
@@ -775,7 +794,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     Piece& o = objects[(size_t)at];
     append(o.mesh, ready[k].mesh);
     o.meant.take(ready[k].meant);
-    o.equipmentOnly = o.equipmentOnly && isEquipment(p.kind);
+    o.equipmentOnly = o.equipmentOnly && isPiece(p.kind);
     o.hasBareSheet = o.hasBareSheet || ready[k].bareSheet;
     if (ready[k].walled)
       o.wallMm = recipe.wallMm;
@@ -846,6 +865,9 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
   else
     pieces.swap(objects);
   objects.clear();
+  if (pieces.empty())
+    return fail(outcome, "Nach der Aufbereitung bleibt keine Geometrie \xC3\xBC" "brig -- nichts "
+                         "geschrieben.");
 
   // --- names and files --------------------------------------------------------------------
   // The names go through the 3MF writer's own cleaning whatever the format: Formwerk keeps
@@ -927,7 +949,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
                && triangleCount(model.objects[k].mesh) == triangleCount(pieces[k].mesh)
                && sameBox(boxOf(model.objects[k].mesh), boxes[k]);
       if (!same)
-        return fail(outcome, "Geschrieben, aber die Datei enthält nicht die Teile, die "
+        return fail(outcome, "Geschrieben, aber die Datei enth\xC3\xA4" "lt nicht die Teile, die "
                              "gemeint waren (" + target.fileName + "). Nicht drucken.");
     }
     else
@@ -954,7 +976,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
         {
           std::unique_ptr<std::istream> back = files.open(name);
           if (!back || !PrintMesh::readBinarySTL(*back, info, PrintMesh::CONTACT_SLAB_MM))
-            return fail(outcome, "Geschrieben, aber nicht als binäre STL lesbar: " + name);
+            return fail(outcome, "Geschrieben, aber nicht als bin\xC3\xA4" "re STL lesbar: " + name);
         }
         if (info.bounds.valid)
         {
@@ -987,18 +1009,18 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     }
   };
   // With a wall asked for, a part that still has none has already said why.
-  const std::string advice = recipe.wallMm > 0.0 ? "" : " Mit Wandstärke exportieren.";
+  const std::string advice = recipe.wallMm > 0.0 ? "" : " Mit Wandst\xC3\xA4" "rke exportieren.";
   if (!bare.empty() && recipe.wallMm <= 0.0)
-    hints.push_back("Ohne Wandstärke: " + Listing::of(bare) + ". Solche Teile sind Flächen "
+    hints.push_back("Ohne Wandst\xC3\xA4" "rke: " + Listing::of(bare) + ". Solche Teile sind Fl\xC3\xA4" "chen "
                     "ohne Dicke, der Slicer druckt davon nichts." + advice);
   if (!bareSheets.empty() && recipe.wallMm <= 0.0)
-    hints.push_back("Ohne Dicke: " + Listing::of(bareSheets) + ". Solche Flächen druckt der "
+    hints.push_back("Ohne Dicke: " + Listing::of(bareSheets) + ". Solche Fl\xC3\xA4" "chen druckt der "
                     "Slicer nicht." + advice);
   if (!twoSided.empty())
     hints.push_back("Doppelte Haut ohne Inneres: " + Listing::of(twoSided) + ". Vorder- und "
-                    "Rückseite liegen aufeinander, der Slicer druckt davon nichts." + advice);
+                    "R\xC3\xBC" "ckseite liegen aufeinander, der Slicer druckt davon nichts." + advice);
   if (in.effectPasses > 0)
-    hints.push_back(count((uint64_t)in.effectPasses) + " Effektflächen (Glühen, "
+    hints.push_back(count((uint64_t)in.effectPasses) + " Effektfl\xC3\xA4" "chen (Gl\xC3\xBC" "hen, "
                     "Partikel-Ebenen) weggelassen.");
 
   // --- the report, last -------------------------------------------------------------------
@@ -1011,22 +1033,22 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
   std::vector<std::string>& lines = outcome.lines;
   std::string head;
   if (pieces.size() == 1)
-    head = report.teile[0].objekt + " · " + german((double)allTriangles, 0) + " Dreiecke · Box "
-           + boxText(boxes[0].size()) + " (X × Y × Z)";
+    head = report.teile[0].objekt + " \xC2\xB7" " " + german((double)allTriangles, 0) + " Dreiecke \xC2\xB7" " Box "
+           + boxText(boxes[0].size()) + " (X \xC3\x97" " Y \xC3\x97" " Z)";
   else
-    head = german((double)pieces.size(), 0) + " Teile · " + german((double)allTriangles, 0)
-           + " Dreiecke · zusammen " + boxText(all.size()) + " (X × Y × Z)";
+    head = german((double)pieces.size(), 0) + " Teile \xC2\xB7" " " + german((double)allTriangles, 0)
+           + " Dreiecke \xC2\xB7" " zusammen " + boxText(all.size()) + " (X \xC3\x97" " Y \xC3\x97" " Z)";
   lines.push_back(head);
 
   if (recipe.fit == PrintRecipe::FitBody)
-    lines.push_back("Maßstab für " + german(recipe.bodyMm / 10.0, 0) + " cm Körpergröße: "
+    lines.push_back("Ma\xC3\x9F" "stab f\xC3\xBC" "r " + german(recipe.bodyMm / 10.0, 0) + " cm K\xC3\xB6" "rpergr\xC3\xB6\xC3\x9F" "e: "
                     + german(factor, 1) + " mm je Modelleinheit"
                     + (recipe.finePct != 100.0
                          ? " (Feinanpassung " + german(recipe.finePct, 0) + " %)." : "."));
   else if (recipe.fit == PrintRecipe::FitFactor)
-    lines.push_back("Maßstab " + german(factor, 1) + " mm je Modelleinheit.");
+    lines.push_back("Ma\xC3\x9F" "stab " + german(factor, 1) + " mm je Modelleinheit.");
   else
-    lines.push_back((axis == 2 ? "Höhe " : "Längste Seite ") + german(recipe.heightMm, 0)
+    lines.push_back((axis == 2 ? "H\xC3\xB6" "he " : "L\xC3\xA4" "ngste Seite ") + german(recipe.heightMm, 0)
                     + " mm, das sind " + german(factor, 1) + " mm je Modelleinheit.");
 
   if (pieces.size() > 1)
@@ -1034,7 +1056,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
     {
       if (k == LISTED_PARTS && pieces.size() > LISTED_PARTS + 1)
       {
-        lines.push_back("… und " + german((double)(pieces.size() - k), 0) + " weitere Teile.");
+        lines.push_back("\xE2\x80\xA6" " und " + german((double)(pieces.size() - k), 0) + " weitere Teile.");
         break;
       }
       lines.push_back(report.teile[k].objekt + ": " + boxText(boxes[k].size())
@@ -1043,10 +1065,10 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
   if (open > 0)
     lines.push_back(pieces.size() == 1
                       ? "Das Netz ist nicht geschlossen. Der Slicer oder Formwerk "
-                        "(„Netz reparieren“) muss es vor dem Druck schließen."
+                        "(\xE2\x80\x9E" "Netz reparieren\xE2\x80\x9C" ") muss es vor dem Druck schlie\xC3\x9F" "en."
                       : german((double)open, 0) + " von " + german((double)pieces.size(), 0)
                         + " Teilen sind nicht geschlossen. Der Slicer oder Formwerk "
-                          "(„Netz reparieren“) muss sie vor dem Druck schließen.");
+                          "(\xE2\x80\x9E" "Netz reparieren\xE2\x80\x9C" ") muss sie vor dem Druck schlie\xC3\x9F" "en.");
 
   if (recipe.dryRun)
     lines.push_back("Probelauf: Nur " + reportName(target) + " wurde geschrieben.");
@@ -1057,7 +1079,7 @@ bool run(const Input& in, const PrintRecipe::Recipe& recipe, const Target& targe
                     + (pieces.size() > 1 ? " bis " + report.teile.back().datei : std::string())
                     + " und " + reportName(target) + ".");
   for (size_t k = 0; k < hints.size(); k++)
-    lines.push_back("⚠ " + hints[k]);
+    lines.push_back("\xE2\x9A\xA0" " " + hints[k]);
   return true;
 }
 

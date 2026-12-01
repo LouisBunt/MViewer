@@ -1,6 +1,7 @@
-# stl_exporter lib -- STL for the 3D printer, modelled on the OBJ plugin's build (Qt + core +
-# wow, no third-party SDK). PrintMesh.cpp is the Qt-free geometry half and is also compiled
-# standalone by the Qt front-end's tests/ (stltest), so keep it free of core/wow includes.
+# stl_exporter lib -- STL and 3MF for the 3D printer, modelled on the OBJ plugin's build (Qt +
+# core + wow, no third-party SDK). Everything but STLExporter.cpp is the engine-free half (plain
+# C++ and glm) and is also compiled standalone by the Qt front-end's tests/ (stltest, meshtest,
+# prepmeshtest, pipelinetest), so keep those files free of core/wow and Qt includes.
 
 include(${MViewerEngine_SOURCE_DIR}/cmake/common.cmake)
 
@@ -9,10 +10,26 @@ message(STATUS "Building STL exporter")
 add_definitions(-DQT_PLUGIN)
 
 set(src STLExporter.cpp
-  PrintMesh.cpp)
+  PrintMesh.cpp
+  MeshOps.cpp
+  ThreeMF.cpp
+  PrintRefine.cpp
+  PrintShell.cpp
+  PrintCut.cpp
+  PrintRecipe.cpp
+  PartsReport.cpp
+  PrintPipeline.cpp)
 
 set(headers STLExporter.h
-  PrintMesh.h)
+  PrintMesh.h
+  MeshOps.h
+  ThreeMF.h
+  PrintRefine.h
+  PrintShell.h
+  PrintCut.h
+  PrintRecipe.h
+  PartsReport.h
+  PrintPipeline.h)
 
 source_group("Header Files" FILES ${headers})
 
@@ -27,9 +44,11 @@ set(NAME stlexporter)
 add_library(${NAME} SHARED ${src} ${headers} ${useful_files})
 set_property(TARGET ${NAME} PROPERTY FOLDER "plugins")
 
-# The report the plugin hands to the UI is German, written as wide literals with umlauts and
-# typographic symbols. Without this MSVC reads the UTF-8 source as the ANSI code page and
-# every one of them comes out as two wrong characters.
+# The report the plugin hands to the UI is German, written in STLExporter.cpp as wide literals
+# with umlauts and typographic symbols. Without this MSVC reads the UTF-8 source as the ANSI
+# code page and every one of them comes out as two wrong characters. (The engine-free files
+# spell theirs as UTF-8 byte escapes and need no such switch, because tests/ compiles them
+# without it.)
 if(MSVC)
   target_compile_options(${NAME} PRIVATE /utf-8)
 endif()
